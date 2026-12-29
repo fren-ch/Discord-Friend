@@ -26,7 +26,7 @@ function describeSettings(settings) {
     const { start, end } = getQuietHours(settings);
     lines.push(start === end
       ? `Time zone: ${settings.timeZone}. Quiet hours are off.`
-      : `Time zone: ${settings.timeZone}. Quiet hours: ${formatHour(start)} to ${formatHour(end)}.`);
+      : `Time zone: ${settings.timeZone}. Quiet hours: ${formatHour(start)} to ${formatHour(end)}, except to continue a chat you were just having.`);
   } else {
     lines.push("I don't know your time zone, so they only write around times of day when you have written before. Set it with the `timezone` option to use quiet hours.");
   }

@@ -1,7 +1,7 @@
 const { getChatProvider, getGeminiModel } = require("./model");
 const { generateWithLimit } = require("../limits/requestLimits");
 const { GoogleGenAI } = require("@google/genai");
-const { getCheckInPolicy, MAX_WAIT_MINUTES } = require("./checkInPolicy");
+const { getCheckInPolicy, isLull, MAX_WAIT_MINUTES } = require("./checkInPolicy");
 const { randomInt } = require("node:crypto");
 
 const GREETING_APPROACHES = [
@@ -218,6 +218,8 @@ async function requestCheckInDecision(character, history, {
   const transcript = messages.slice(-16)
     .map(({ role, content, createdAt }) => ({ role, sent: describeAge(createdAt, now), content }));
   const lastUserMessage = messages.filter((message) => message.role === "user").at(-1);
+  // The chat paused minutes ago, so this is a double text, not a check-in.
+  const lull = unansweredCount === 0 && isLull(now, lastUserMessage?.createdAt);
 
   const response = await chatGenerator()({
     system_instruction: [
@@ -234,7 +236,16 @@ async function requestCheckInDecision(character, history, {
       "  it should be over, then ask how it went.",
       "- If they said goodbye, are busy, or are resting, wait until they are likely free.",
       "- If the conversation stopped midway or left something open, a sooner message can be natural.",
-      "- If nothing gives a reason to write, wait longer. Silence is normal between friends.",
+      ...(lull ? [
+        "- The chat only paused a few minutes ago and the user may still be there. Unless they said",
+        "  goodbye, are busy or resting, or want space, choose send and keep the chat going, as a",
+        "  friend who texts twice in a row would. Do not leave all the work of the chat to them.",
+        "  Add to what you last said, share a related story or opinion, pick up something they",
+        "  mentioned earlier, or start a new topic that this character cares about.",
+        "  Do not mention the pause or ask if they are still there.",
+      ] : [
+        "- If nothing gives a reason to write, wait longer. Silence is normal between friends.",
+      ]),
       "- Never act as if a plan already happened when it has not.",
       "Then consider the character: an eager or attached one writes sooner and more often, a",
       "reserved or busy one waits longer and says less. Use the user's local time when it is known.",

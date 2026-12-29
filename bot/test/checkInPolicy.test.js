@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const {
   MAX_CHECK_IN_DECISIONS, MAX_UNANSWERED_CHECK_INS, canMessageAt, getCheckInPolicy, getFollowUpAt,
-  getNextCheckInAt, getReconsiderAt, nextAllowedTime, normalizeTimeZone,
+  getNextCheckInAt, getReconsiderAt, isLull, nextAllowedTime, normalizeTimeZone,
 } = require('../src/ai/checkInPolicy');
 
 test('profile traits select timing without matching denied traits', () => {
@@ -69,10 +69,23 @@ test('quiet hours follow the local time of the user, across midnight and dayligh
 
 test('a check-in that falls in quiet hours moves to the morning', () => {
   for (let i = 0; i < 40; i++) {
-    const at = getNextCheckInAt(new Date('2026-12-10T21:50:00Z'), {}, [], paris);
+    const at = getReconsiderAt(new Date('2026-12-10T21:20:00Z'), 30, 1, paris);
     assert.equal(at.toISOString().slice(0, 10), '2026-12-11');
     assert.equal(hourIn(at, 'Europe/Paris'), 8);
   }
+});
+
+test('a chat that just paused can continue in quiet hours, but not much later', () => {
+  const from = new Date('2026-12-10T22:30:00Z');
+  for (const personality of ['', 'clingy', 'yandere']) {
+    for (let i = 0; i < 40; i++) {
+      const at = getNextCheckInAt(from, { personality }, [], paris);
+      assert.ok(at - from <= 8 * 60000);
+      assert.equal(isLull(new Date(at.getTime() + 60000), from), true);
+    }
+  }
+  assert.equal(isLull(new Date('2026-12-10T22:46:00Z'), from), false);
+  assert.equal(isLull(from, undefined), false);
 });
 
 test('without a time zone, messages stay near times of day the user has been active', () => {

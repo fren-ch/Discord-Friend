@@ -880,12 +880,14 @@ one generated when the next new chat opens. A greeting you enter yourself is
 used as-is.
 
 Characters can also message first in their existing private thread. After the
-user goes quiet, the character looks at the recent conversation, its own
+user goes quiet for 3 to 8 minutes (less for clingy characters), the character
+usually keeps the chat going. Later, it looks at the recent conversation, its own
 personality, and the user's local time, then either writes, picks a later
 moment (for example, after an exam the user mentioned), or stays silent.
 
 - **Settings:** `/character checkins` turns this on or off for all of a user's
   characters and sets a time zone and quiet hours (22:00 to 08:00 by default).
+  Quiet hours do not stop a character from continuing a chat that just paused.
   Without a time zone, characters only write near times of day when the user has
   written before. Telling a character to stop also pauses it until the next
   message.

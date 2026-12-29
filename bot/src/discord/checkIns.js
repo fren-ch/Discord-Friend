@@ -18,6 +18,7 @@ const {
   getFollowUpAt,
   getNextCheckInAt,
   getReconsiderAt,
+  isLull,
   nextAllowedTime,
 } = require("../ai/checkInPolicy");
 
@@ -48,7 +49,11 @@ async function processDueCheckIns(client) {
         continue;
       }
       // Quiet hours are checked before the model is called, so nights cost nothing.
-      const allowedAt = nextAllowedTime(attemptedAt, settings, history, conversation.createdAt);
+      // They do not interrupt a chat that only just paused.
+      const lastUserMessage = history.filter((message) => message.role === "user").at(-1);
+      const allowedAt = isLull(attemptedAt, lastUserMessage?.createdAt)
+        ? attemptedAt
+        : nextAllowedTime(attemptedAt, settings, history, conversation.createdAt);
       if (!allowedAt || allowedAt > attemptedAt) {
         await deferCheckIn(conversation._id, attemptedAt, { nextCheckInAt: allowedAt });
         continue;

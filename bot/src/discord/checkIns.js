@@ -1,5 +1,6 @@
 const { ChannelType } = require("discord.js");
 const {
+  DIRECT_CHAT_GUILD_ID,
   claimCheckIn,
   deferCheckIn,
   getDueCheckIns,
@@ -11,8 +12,7 @@ const {
   recoverStaleCheckIns,
 } = require("../database/characters");
 const { decideCheckIn } = require("../ai/gemini");
-const { sendCharacterMessage } = require("./characterWebhooks");
-const { DEFAULT_AVATAR_URL } = require("../ai/characterAvatar");
+const { sendCharacterMessage } = require("./characterMessages");
 const {
   MAX_CHECK_IN_DECISIONS,
   getFollowUpAt,
@@ -72,10 +72,16 @@ async function processDueCheckIns(client) {
       }
 
       stage = "loadThread";
-      const guild = await client.guilds.fetch(conversation.guildId);
-      const thread = await guild.channels.fetch(conversation.threadId);
-      if (!thread || thread.type !== ChannelType.PrivateThread) {
-        throw new Error("Character check-in thread is unavailable");
+      const direct = conversation.guildId === DIRECT_CHAT_GUILD_ID;
+      let thread;
+      if (direct) {
+        thread = await client.users.createDM(conversation.ownerUserId);
+      } else {
+        const guild = await client.guilds.fetch(conversation.guildId);
+        thread = await guild.channels.fetch(conversation.threadId);
+        if (!thread || thread.type !== ChannelType.PrivateThread) {
+          throw new Error("Character check-in thread is unavailable");
+        }
       }
 
       stage = "decide";
@@ -104,15 +110,13 @@ async function processDueCheckIns(client) {
           !current.nextCheckInAt ||
           current.checkInAttemptedAt?.getTime() !== attemptedAt?.getTime()) continue;
 
-      if (thread.archived) await thread.setArchived(false);
-      await thread.members.add(conversation.ownerUserId);
+      if (!direct) {
+        if (thread.archived) await thread.setArchived(false);
+        await thread.members.add(conversation.ownerUserId);
+      }
 
       stage = "send";
-      const sent = await sendCharacterMessage(thread, {
-        username: character.name,
-        avatarURL: character.avatarUrl || DEFAULT_AVATAR_URL,
-        content: decision.message,
-      });
+      const sent = await sendCharacterMessage(thread, character, decision.message);
 
       stage = "record";
       await recordCheckInDelivery(conversation._id, decision.message, sent.id, {

@@ -10,7 +10,7 @@ function setup(saved = null) {
   const context = {
     module: { exports: {} }, Intl,
     require(name) {
-      if (name === "discord.js") return { MessageFlags: { Ephemeral: 64 } };
+      if (name === "discord.js") return require("discord.js");
       if (name === "../ai/checkInPolicy") return policy;
       if (name === "../database/characters") return {
         getUserSettings: async () => saved,
@@ -23,39 +23,55 @@ function setup(saved = null) {
     },
   };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../src/interactions/checkInSettings.js"), "utf8"), context);
-  async function command(options = {}) {
-    let content;
-    const get = (name) => options[name] ?? null;
-    await context.module.exports.handleCheckInSettingsCommand({
+  const { handleCheckInButton, handleCheckInModal, handleCheckInSettings } = context.module.exports;
+  async function run(handler, details) {
+    let shown;
+    await handler({
       user: { id: "u1" },
-      options: { getBoolean: get, getString: get, getInteger: get },
       deferReply: async () => {},
-      editReply: async (message) => { content = message.content; },
+      deferUpdate: async () => {},
+      editReply: async (message) => { shown = message; },
+      showModal: async (modal) => { shown = modal.toJSON(); },
+      ...details,
     });
-    return content;
+    return shown;
   }
-  return { ...context.module.exports, command, updates };
+  return {
+    updates,
+    show: () => run(handleCheckInSettings),
+    press: (action) => run(handleCheckInButton, { customId: `checkins:${action}` }),
+    save: (values) => run(handleCheckInModal, { fields: { getTextInputValue: (id) => values[id] } }),
+  };
 }
+const labels = (view) => view.components[0].toJSON().components.map(({ label }) => label);
 
-test("the command saves only what was given and confirms it", async () => {
+test("the form saves the time zone and quiet hours and confirms them", async () => {
   const bot = setup();
-  assert.match(await bot.command({ timezone: "europe/paris", "quiet-start": 0 }), /Europe\/Paris\. Quiet hours: 00:00 to 08:00/);
-  assert.deepEqual(bot.updates, [{ id: "u1", changes: { timeZone: "Europe/Paris", quietStart: 0 } }]);
-  assert.match(await bot.command({ enabled: false }), /will not message you first/);
-  assert.deepEqual(bot.updates[1].changes, { checkInsEnabled: false });
+  const saved = await bot.save({ timezone: "europe/paris", "quiet-start": "0", "quiet-end": "8" });
+  assert.match(saved.content, /Europe\/Paris\. Quiet hours: 00:00 to 08:00/);
+  await bot.save({ timezone: " Los Angeles ", "quiet-start": "22", "quiet-end": "7" });
+  assert.deepEqual(bot.updates.map(({ changes }) => changes), [
+    { timeZone: "Europe/Paris", quietStart: 0, quietEnd: 8 },
+    { timeZone: "America/Los_Angeles", quietStart: 22, quietEnd: 7 },
+  ]);
 });
 
-test("no options shows the settings, and a bad time zone changes nothing", async () => {
+test("one button turns messages off and back on", async () => {
   const bot = setup();
-  assert.match(await bot.command(), /don't know your time zone/);
-  assert.match(await bot.command({ timezone: "Nowhere", enabled: false }), /Nothing was changed/);
+  const off = await bot.press("off");
+  assert.match(off.content, /will not message you first/);
+  assert.equal(labels(off)[0], "Turn on");
+  assert.equal(labels(await bot.press("on"))[0], "Turn off");
+  assert.deepEqual(bot.updates.map(({ changes }) => changes.checkInsEnabled), [false, true]);
+});
+
+test("viewing or entering something unusable changes nothing", async () => {
+  const bot = setup();
+  assert.match((await bot.show()).content, /don't know your time zone/);
+  assert.equal((await bot.press("edit")).custom_id, "checkins:save");
+  assert.match(await bot.save({ timezone: "Nowhere", "quiet-start": "1", "quiet-end": "2" }), /Nothing was changed/);
+  for (const hour of ["24", "-1", "ten", ""]) {
+    assert.match(await bot.save({ timezone: "UTC", "quiet-start": hour, "quiet-end": "2" }), /Nothing was changed/);
+  }
   assert.equal(bot.updates.length, 0);
-});
-
-test("time zones autocomplete by city", async () => {
-  let choices;
-  await setup().respondWithTimeZones({
-    options: { getFocused: () => "new york" }, respond: async (list) => { choices = list; },
-  });
-  assert.equal(choices[0].value, "America/New_York");
 });

@@ -7,7 +7,6 @@ const {
 const { buildCharacterModal, buildCharacterVoiceModal } = require("../commands/character");
 const {
   getCharacterById,
-  getCharactersByOwner,
   updateCharacterProfile,
 } = require("../database/characters");
 
@@ -21,28 +20,20 @@ function editButton(section, characterId, label) {
     .setStyle(ButtonStyle.Secondary);
 }
 
-function voiceButtonRow(characterId) {
+// Shown under a character that was just created.
+function newCharacterRow(characterId) {
   return new ActionRowBuilder().addComponents(
-    editButton("voice", characterId, "Set speaking style and greeting")
+    editButton("voice", characterId, "Set speaking style and greeting"),
+    new ButtonBuilder()
+      .setCustomId(`menu:chat:${characterId}`)
+      .setLabel("Chat")
+      .setStyle(ButtonStyle.Primary)
   );
 }
 
-async function handleCharacterListCommand(interaction) {
-  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-  const characters = await getCharactersByOwner(interaction.user.id);
-  const lines = characters.map(({ name, _id }) => `${name} (ID: ${_id})`);
-  await interaction.editReply({
-    content: lines.length
-      ? `Your saved characters:\n${lines.join("\n")}`.slice(0, 2000)
-      : "You have no saved characters yet. Use /character create to add one.",
-    allowedMentions: { parse: [] },
-  });
-}
-
 // Discord forms hold five fields, so editing is split into two forms.
-async function handleCharacterEditCommand(interaction) {
+async function handleCharacterEdit(interaction, id) {
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-  const id = interaction.options.getString("character", true);
   const character = await getCharacterById(id, interaction.user.id);
   if (!character) {
     await interaction.editReply({ content: NOT_FOUND });
@@ -119,9 +110,8 @@ async function handleCharacterEditModal(interaction) {
 
 module.exports = {
   EDIT_PREFIX,
+  handleCharacterEdit,
   handleCharacterEditButton,
-  handleCharacterEditCommand,
   handleCharacterEditModal,
-  handleCharacterListCommand,
-  voiceButtonRow,
+  newCharacterRow,
 };

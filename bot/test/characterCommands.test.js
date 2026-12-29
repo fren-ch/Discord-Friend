@@ -43,31 +43,30 @@ process.env.GEMINI_API_KEY = "test";
 console.warn = () => {};
 require("../src/index.js");
 Module._load = load;
-const { characterCommand } = require("../src/deploy-commands");
+const { menuCommand } = require("../src/deploy-commands");
 
 async function send(kind, details, userId = "owner") {
-  const sent = { modals: [], replies: [], choices: [] };
+  const sent = { modals: [], replies: [] };
   const interaction = {
-    user: { id: userId }, commandName: "character", client,
+    user: { id: userId }, client, inGuild: () => true,
     deferred: false, replied: false,
     isRepliable: () => true,
     async deferReply() { this.deferred = true; },
+    async deferUpdate() { this.deferred = true; },
     async reply(value) { sent.replies.push(value); },
     async editReply(value) { sent.replies.push(value); },
-    async respond(value) { sent.choices = value; },
     async showModal(modal) { sent.modals.push(modal.toJSON()); },
     isMessageComponent: () => ["isButton", "isStringSelectMenu"].includes(kind),
     ...details,
   };
-  for (const check of ["isButton", "isStringSelectMenu", "isAutocomplete", "isChatInputCommand", "isModalSubmit"]) {
+  for (const check of ["isButton", "isStringSelectMenu", "isChatInputCommand", "isModalSubmit"]) {
     interaction[check] = () => check === kind;
   }
   await client.listeners(discord.Events.InteractionCreate)[0](interaction);
   return sent;
 }
-const command = (name, character, userId) => send("isChatInputCommand", {
-  options: { getSubcommand: () => name, getString: () => character },
-}, userId);
+const openMenu = userId => send("isChatInputCommand", { commandName: "menu" }, userId);
+const pick = (id, userId) => send("isStringSelectMenu", { customId: "menu:pick", values: [id] }, userId);
 const press = (customId, userId) => send("isButton", { customId }, userId);
 const submit = (customId, values, userId) => send("isModalSubmit", {
   customId,
@@ -89,7 +88,7 @@ const profile = {
 };
 
 test("a character can be created, listed and edited with every field", async () => {
-  const create = await command("create");
+  const create = await press("menu:create");
   assert.deepEqual(Object.keys(formValues(create.modals[0])),
     ["name", "personality", "backstory", "franchise", "originalCharacter"]);
 
@@ -106,9 +105,12 @@ test("a character can be created, listed and edited with every field", async () 
   assert.equal(documents[0].speakingStyle, "Dry wit");
   assert.equal(documents[0].greeting, "Look up!");
 
-  assert.match((await command("list")).replies[0].content, new RegExp(`Juuni \\(ID: ${id}\\)`));
-
-  const edit = await command("edit", id);
+  const [choices] = buttons((await openMenu()).replies[0]);
+  assert.deepEqual(choices.options.map(({ label, value }) => [label, value]), [["Juuni", id]]);
+  const card = (await pick(id)).replies[0];
+  assert.equal(card.embeds[0].toJSON().title, "Juuni");
+  const editButton = buttons(card).find(({ label }) => label === "Edit");
+  const edit = await press(editButton.custom_id);
   const [profileButton, secondButton] = buttons(edit.replies[0]);
   assert.equal(secondButton.custom_id, voiceButton.custom_id);
   const profileForm = (await press(profileButton.custom_id)).modals[0];
@@ -125,11 +127,6 @@ test("a character can be created, listed and edited with every field", async () 
   assert.equal(documents[0].name, "Juno");
   assert.deepEqual(documents[0].avatarCheckedUrls, []);
   assert.equal(documents.length, 1);
-
-  const autocomplete = await send("isAutocomplete", {
-    options: { getSubcommand: () => "edit", getFocused: () => "jun" },
-  });
-  assert.equal(autocomplete.choices[0].value, id);
 });
 
 test("a blank name is refused and other users cannot list or edit a character", async () => {
@@ -138,8 +135,11 @@ test("a blank name is refused and other users cannot list or edit a character", 
   const blank = await submit(`character:edit:profile:${id}`, { ...profile, name: "  " });
   assert.match(blank.replies[0].content, /enter a character name/);
 
-  assert.match((await command("list", undefined, "stranger")).replies[0].content, /no saved characters/);
-  assert.match((await command("edit", id, "stranger")).replies[0].content, /could not find/);
+  assert.ok(!buttons((await openMenu("stranger")).replies[0]).some(({ options }) => options));
+  assert.equal((await pick(id, "stranger")).replies[0].embeds[0].toJSON().title, "Your characters");
+  for (const action of ["edit", "memories", "delete", "search", "chat"]) {
+    assert.match(JSON.stringify((await press(`menu:${action}:${id}`, "stranger")).replies[0]), /could not find/, action);
+  }
   const pressed = await press(`character:edit:voice:${id}`, "stranger");
   assert.equal(pressed.modals.length, 0);
   assert.match(pressed.replies[0].content, /could not find/);
@@ -148,7 +148,6 @@ test("a blank name is refused and other users cannot list or edit a character", 
   assert.deepEqual(documents[0], before);
 });
 
-test("list and edit are registered with Discord", () => {
-  const names = characterCommand.toJSON().options.map(option => option.name);
-  for (const name of ["create", "list", "edit"]) assert.ok(names.includes(name));
+test("the menu command is registered with Discord", () => {
+  assert.equal(menuCommand.toJSON().name, "menu");
 });

@@ -27,10 +27,12 @@ function faceCrop(box, width, height) {
   };
 }
 
+const IMAGE_HOSTS = ["cdn.discordapp.com", "media.discordapp.net", "imgs.search.brave.com"];
+
 async function downloadImage(attachment) {
   const url = new URL(attachment.url);
   if (url.protocol !== "https:" ||
-      !["cdn.discordapp.com", "media.discordapp.net"].includes(url.hostname)) {
+      !IMAGE_HOSTS.includes(url.hostname)) {
     throw new Error("Unsupported attachment URL");
   }
   if (attachment.size > MAX_IMAGE_BYTES) throw new Error("Image too large to crop");

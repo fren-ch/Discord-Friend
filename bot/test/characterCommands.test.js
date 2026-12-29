@@ -56,6 +56,7 @@ async function send(kind, details, userId = "owner") {
     async editReply(value) { sent.replies.push(value); },
     async respond(value) { sent.choices = value; },
     async showModal(modal) { sent.modals.push(modal.toJSON()); },
+    isMessageComponent: () => ["isButton", "isStringSelectMenu"].includes(kind),
     ...details,
   };
   for (const check of ["isButton", "isStringSelectMenu", "isAutocomplete", "isChatInputCommand", "isModalSubmit"]) {

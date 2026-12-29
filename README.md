@@ -633,7 +633,8 @@ The bot registers a global `/character` command with these subcommands:
 - `/character view` privately displays one of the user's saved profiles.
 - `/character edit` lets you choose an owned profile and change either its profile fields or its speaking style and greeting. The forms open with the saved values filled in.
 - `/character avatar` lets you upload an image (up to 10 MB) or search for and choose a new profile picture for one of your saved characters.
-- `/character delete` lets you choose an owned profile by name, then asks for confirmation before deleting it, its saved conversation history, and its Discord chat threads.
+- `/character memories` privately shows what a character remembers about you, and lets you delete chosen facts or all of them.
+- `/character delete` lets you choose an owned profile by name, then asks for confirmation before deleting it, its memories, its saved conversation history, and its Discord chat threads.
 - `!help` posts a quick guide to the character commands in a server channel.
 
 Character creation searches for and verifies up to 10 avatar images. If a `pfp` search finds no suitable image, it broadens the query to character portraits, artwork, and (for game characters) screenshots and gameplay images. The first verified result is used by default; an ephemeral image picker lets the user preview and choose another result, or request 10 different images. Follow-up searches request 50 results with SafeSearch disabled, sample across those results, and allow any image category when the character is identifiable; previously shown image URLs are excluded. Follow-up searches do not use the character-creation cooldown, although simultaneous lookups for the same user are still prevented. If lookup fails, the character is still saved and the avatar lookup can be retried. Each saved MongoDB document includes `ownerUserId`, the form fields, `avatarUrl`, `createdAt`, and `updatedAt`. MongoDB adds the document `_id`. Profiles are filtered by the invoking Discord user's ID for list and view operations.
@@ -651,13 +652,23 @@ messages in MongoDB, retaining up to 250 messages per conversation; up to the
 most recent 20 are used to generate a reply. Gemini requests do not enable
 provider-side conversation storage.
 
+Characters also keep long-term memories. About every 10 messages, or sooner when
+the user says something like "remember" or "call me", the bot sends the new
+messages and the saved facts to Gemini, which adds, updates, or removes lasting
+facts about the user. This adds one Gemini request each time. Facts are stored
+in the `memories` collection, up to 100 per character, and up to 40 relevant
+ones are included when generating a reply. Each character has its own memories
+and never sees another character's. Users can see and delete them with
+`/character memories`. A deleted fact is not learned again from messages already
+sent, although the character can still see the most recent 20 messages.
+
 Characters can message users first by default. Each user's on/off choice, time
 zone, and quiet hours are stored in `userSettings`. See "Create a Character and
 Chat" below for how this works and its limits.
 
 Users should be told that messages are processed by Gemini or Claude and saved in the
-bot's MongoDB database. Deleting a character deletes its saved conversations
-and attempts to delete its associated chat threads. Establish an appropriate
+bot's MongoDB database. Deleting a character deletes its memories and saved
+conversations and attempts to delete its associated chat threads. Establish an appropriate
 privacy notice, consent process, and retention policy before inviting users.
 
 ### Setup and Run
@@ -717,7 +728,7 @@ Install the MongoDB for VS Code extension, choose **Add Connection**, and connec
 
 ### Current Limitations
 
-- The bot uses recent conversation history, but does not implement a separate long-term memory or semantic retrieval system.
+- Long-term memories are chosen by importance, matching words, and age once a character has more than 40; there is no embedding-based semantic search.
 - Run the tests with `npm test` in `bot`. They do not run automatically, and deploys are manual. Validate a deploy in a private test server before broader use.
 
 
@@ -819,7 +830,7 @@ exactly one instance.
   more, and needs an `ANTHROPIC_API_KEY` from https://platform.claude.com with
   credits on the account.
 
-Avatars always use Gemini, so `GEMINI_API_KEY` is needed either way. To add the
+Avatars and long-term memories always use Gemini, so `GEMINI_API_KEY` is needed either way. To add the
 Claude key without leaving it in your terminal history, put it in `bot/.env` and
 run the `fly secrets import` line above without `--stage`. After that, switch at
 any time. The bot restarts with the new setting:

@@ -263,6 +263,8 @@ test("users can page through, delete, and clear memories", async () => {
   const chat = await startChat();
   const id = String(chat.character._id);
   await learn(chat, ...Array.from({ length: 10 }, (_, i) => `The user likes *thing* ${i}.`));
+  // Newer facts are listed first, so the two saves need different times.
+  await new Promise((resolve) => setTimeout(resolve, 5));
   await learn(chat, "The user has a dog.");
 
   const command = fakeInteraction({ options: { getString: () => id } });

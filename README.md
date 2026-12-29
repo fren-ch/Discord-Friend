@@ -643,7 +643,8 @@ The database defaults to `discord_friend`. Character profiles are stored in `cha
 ### AI Conversations and Data
 
 The bot sends the selected character profile, recent conversation context, and
-the user's new message to Gemini to generate replies. It stores conversation
+the user's new message to Gemini, or to Claude when `CHAT_PROVIDER` is `claude`,
+to generate replies. It stores conversation
 messages in MongoDB, retaining up to 250 messages per conversation; up to the
 most recent 20 are used to generate a reply. Gemini requests do not enable
 provider-side conversation storage.
@@ -664,7 +665,7 @@ private thread. It waits for the user to reply before sending another. Disable
 check-ins by setting `CHECK_INS_ENABLED` to `false` in
 `bot/src/discord/checkIns.js`.
 
-Users should be told that messages are processed by Gemini and saved in the
+Users should be told that messages are processed by Gemini or Claude and saved in the
 bot's MongoDB database. Deleting a character deletes its memories and saved
 conversations and attempts to delete its associated chat threads. Establish an appropriate
 privacy notice, consent process, and retention policy before inviting users.
@@ -819,6 +820,28 @@ outgoing address can change, so choose one:
 
 Any other host that runs a Dockerfile as an always-on worker also works. Run
 exactly one instance.
+
+### Choose Who Writes the Messages
+
+`CHAT_PROVIDER` picks the AI behind replies, greetings, and check-ins:
+
+- `gemini` (the default) uses `GEMINI_MODEL`.
+- `claude` uses `CLAUDE_MODEL`, which defaults to `claude-sonnet-5-6`. It costs
+  more, and needs an `ANTHROPIC_API_KEY` from https://platform.claude.com with
+  credits on the account.
+
+Avatars and long-term memories always use Gemini, so `GEMINI_API_KEY` is needed either way. To add the
+Claude key without leaving it in your terminal history, put it in `bot/.env` and
+run the `fly secrets import` line above without `--stage`. After that, switch at
+any time. The bot restarts with the new setting:
+
+```bash
+fly secrets set CHAT_PROVIDER=claude -a my-discord-friend
+fly secrets set CHAT_PROVIDER=gemini -a my-discord-friend
+```
+
+The `Chat model:` line in the logs shows which one is running. Saved characters
+and conversations carry over.
 
 ### 3. Confirm the Bot is Running
 

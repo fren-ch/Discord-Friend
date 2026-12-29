@@ -5,9 +5,9 @@
 // minMinutes/maxMinutes: how long after the user goes quiet to take a first look.
 // followUpMinutes: shortest gap after a check-in that got no answer.
 const POLICIES = {
-  normal: { minMinutes: 20, maxMinutes: 45, followUpMinutes: 12 * 60 },
-  needy: { minMinutes: 10, maxMinutes: 25, followUpMinutes: 6 * 60 },
-  obsessive: { minMinutes: 10, maxMinutes: 20, followUpMinutes: 4 * 60 },
+  normal: { minMinutes: 3, maxMinutes: 8, followUpMinutes: 12 * 60 },
+  needy: { minMinutes: 2, maxMinutes: 5, followUpMinutes: 6 * 60 },
+  obsessive: { minMinutes: 2, maxMinutes: 4, followUpMinutes: 4 * 60 },
 };
 
 // Check-ins in a row without a reply before the character goes quiet.
@@ -16,6 +16,9 @@ const MAX_UNANSWERED_CHECK_INS = 2;
 const MAX_CHECK_IN_DECISIONS = 6;
 
 const MINUTE_MS = 60000;
+// This soon after the user's last message, the chat is paused rather than over.
+// It must be longer than every maxMinutes above.
+const LULL_MINUTES = 15;
 const MIN_WAIT_MINUTES = 30;
 const MAX_WAIT_MINUTES = 7 * 24 * 60;
 const DEFAULT_QUIET_START = 22;
@@ -120,7 +123,14 @@ function nextAllowedTime(from, settings, history = [], alsoActiveAt = null) {
   return null;
 }
 
-// When to first consider a check-in after the user was active at `from`.
+// Whether the user wrote so recently that a message now continues the same chat.
+function isLull(now, lastUserMessageAt) {
+  return Boolean(lastUserMessageAt) &&
+    now - new Date(lastUserMessageAt) <= LULL_MINUTES * MINUTE_MS;
+}
+
+// When to first consider writing after the user was active at `from`. Quiet
+// hours do not apply this soon, because the user is still up and chatting.
 function getNextCheckInAt(from = new Date(), character = {}, history = [], settings = null) {
   if (settings?.checkInsEnabled === false) return null;
   const latestUserMessage = history.filter((message) => message.role === "user").at(-1);
@@ -128,7 +138,7 @@ function getNextCheckInAt(from = new Date(), character = {}, history = [], setti
   const { minMinutes, maxMinutes } = getCheckInPolicy(character, history);
   const delay = minMinutes * MINUTE_MS +
     Math.floor(Math.random() * ((maxMinutes - minMinutes) * MINUTE_MS + 1));
-  return nextAllowedTime(new Date(from.getTime() + delay), settings, history, from);
+  return new Date(from.getTime() + delay);
 }
 
 // When to look again after the model chose to wait. The shortest wait doubles
@@ -163,6 +173,7 @@ module.exports = {
   getNextCheckInAt,
   getQuietHours,
   getReconsiderAt,
+  isLull,
   nextAllowedTime,
   normalizeTimeZone,
   shouldPauseCheckIns,

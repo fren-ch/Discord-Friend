@@ -52,6 +52,21 @@ test("the decision sees the conversation, timing, plan, and local time", async (
   assert.equal(bot.calls.length, 1);
 });
 
+test("only a chat that just paused is continued without another reason", async () => {
+  const now = new Date("2026-12-10T21:00:00Z");
+  const instructions = async (minutesAgo, options) => {
+    const bot = setup([send(fresh)]);
+    const createdAt = new Date(now - minutesAgo * 60000);
+    await bot.decideCheckIn(character, [{ role: "user", content: "right?", createdAt }], { now, ...options });
+    return bot.calls[0].system_instruction;
+  };
+  assert.match(await instructions(5), /keep the chat going/);
+  for (const later of [await instructions(60), await instructions(5, { unansweredCount: 1 })]) {
+    assert.doesNotMatch(later, /keep the chat going/);
+    assert.match(later, /wait longer/);
+  }
+});
+
 test("an unknown time zone is stated instead of guessed", async () => {
   const bot = setup(['```json\n{"action":"stop"}\n```']);
   assert.deepEqual(plain(await bot.decideCheckIn(character, [])), { action: "stop" });

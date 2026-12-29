@@ -112,11 +112,24 @@ test("a silent user costs at most six decisions", async () => {
 
 test("quiet hours postpone without calling the model or using up a decision", async () => {
   const hour = new Date().getUTCHours();
-  const bot = setup({ settings: { timeZone: "UTC", quietStart: hour, quietEnd: (hour + 3) % 24 } });
+  const settings = { timeZone: "UTC", quietStart: hour, quietEnd: (hour + 3) % 24 };
+  const createdAt = new Date(Date.now() - 20 * 60000);
+  const bot = setup({ settings, conversation: { messages: [{ role: "user", content: "hi", createdAt }] } });
   await bot.run();
   assert.equal(bot.decisions.length, 0);
   assert.ok(bot.state.nextCheckInAt > new Date());
   assert.equal(bot.state.checkInDecisionCount, undefined);
+});
+
+test("a chat that paused minutes ago continues even in quiet hours", async () => {
+  const hour = new Date().getUTCHours();
+  const bot = setup({
+    settings: { timeZone: "UTC", quietStart: hour, quietEnd: (hour + 3) % 24 },
+    decide: () => ({ action: "send", message: "Oh, and another thing" }),
+  });
+  await bot.run();
+  assert.deepEqual(bot.sent, ["Oh, and another thing"]);
+  assert.ok(bot.state.nextCheckInAt - Date.now() > 11 * 3600000);
 });
 
 test("turned-off check-ins and stop decisions leave nothing scheduled", async () => {
@@ -148,4 +161,13 @@ test("failures count toward the limit and are retried later", async () => {
   assert.equal(bot.state.checkInDecisionCount, 1);
   assert.ok(bot.state.nextCheckInAt > new Date());
   assert.equal(bot.errors[0][1].reason, "Service unavailable");
+  assert.ok(bot.state.nextCheckInAt - Date.now() <= 5 * 60000);
+
+  const createdAt = new Date(Date.now() - 20 * 60000);
+  const later = setup({
+    decide: () => { throw new Error("Service unavailable"); },
+    conversation: { messages: [{ role: "user", content: "hi", createdAt }] },
+  });
+  await later.run();
+  assert.ok(later.state.nextCheckInAt - Date.now() > 55 * 60000);
 });

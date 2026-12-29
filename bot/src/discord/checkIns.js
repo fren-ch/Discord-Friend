@@ -18,6 +18,7 @@ const {
   getFollowUpAt,
   getNextCheckInAt,
   getReconsiderAt,
+  isLull,
   nextAllowedTime,
 } = require("../ai/checkInPolicy");
 
@@ -27,6 +28,7 @@ const CHECK_IN_INTERVAL_MS = 60_000;
 const CHECK_IN_BATCH_SIZE = 10;
 const STALE_CHECK_IN_MS = 10 * 60 * 1000;
 const FAILURE_RETRY_MINUTES = 60;
+const LULL_RETRY_MINUTES = 5;
 
 async function processDueCheckIns(client) {
   const now = new Date();
@@ -40,6 +42,7 @@ async function processDueCheckIns(client) {
     const history = conversation.messages || [];
     const decisionCount = (conversation.checkInDecisionCount || 0) + 1;
     let settings = null;
+    let lull = false;
     let stage = "loadSettings";
     try {
       settings = await getUserSettings(conversation.ownerUserId);
@@ -48,7 +51,12 @@ async function processDueCheckIns(client) {
         continue;
       }
       // Quiet hours are checked before the model is called, so nights cost nothing.
-      const allowedAt = nextAllowedTime(attemptedAt, settings, history, conversation.createdAt);
+      // They do not interrupt a chat that only just paused.
+      const lastUserMessage = history.filter((message) => message.role === "user").at(-1);
+      lull = isLull(attemptedAt, lastUserMessage?.createdAt);
+      const allowedAt = lull
+        ? attemptedAt
+        : nextAllowedTime(attemptedAt, settings, history, conversation.createdAt);
       if (!allowedAt || allowedAt > attemptedAt) {
         await deferCheckIn(conversation._id, attemptedAt, { nextCheckInAt: allowedAt });
         continue;
@@ -119,10 +127,17 @@ async function processDueCheckIns(client) {
       const definitelyRejected = status >= 400 && status < 500 && status !== 408;
       const mayHaveDelivered = uncertain && !definitelyRejected;
       try {
+        let retryAt = null;
+        if (!mayHaveDelivered) {
+          // Try again while the chat is still warm, for example if the AI is busy.
+          retryAt = lull && decisionCount < MAX_CHECK_IN_DECISIONS
+            ? new Date(Date.now() + LULL_RETRY_MINUTES * 60000)
+            : getReconsiderAt(new Date(), FAILURE_RETRY_MINUTES, decisionCount,
+              settings, history, conversation.createdAt);
+        }
         await markCheckInFailure(conversation._id, {
           uncertain: mayHaveDelivered,
-          retryAt: mayHaveDelivered ? null : getReconsiderAt(new Date(),
-            FAILURE_RETRY_MINUTES, decisionCount, settings, history, conversation.createdAt),
+          retryAt,
           decisionCount,
         });
       } catch (markError) {

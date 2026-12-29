@@ -2,7 +2,7 @@ const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const http = require("node:http");
 const { checkChatSettings, getChatModel } = require("../src/ai/model");
-const { generateCharacterGreeting, generateCharacterReply } = require("../src/ai/gemini");
+const { decideCheckIn, generateCharacterGreeting, generateCharacterReply } = require("../src/ai/gemini");
 
 const NAMES = ["CHAT_PROVIDER", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "CLAUDE_MODEL", "GEMINI_API_KEY", "GEMINI_MODEL"];
 const saved = Object.fromEntries(NAMES.map(name => [name, process.env[name]]));
@@ -75,6 +75,21 @@ test("greetings use Claude too", async () => {
   answer = { body: { stop_reason: "end_turn", content: [{ type: "text", text: "Yo, Milo here." }] } };
   assert.equal(await generateCharacterGreeting({ name: "Milo" }), "Yo, Milo here.");
   assert.equal(requests.length, 1);
+});
+
+test("Claude decides on check-ins from the same prompt", async () => {
+  answer = { body: { stop_reason: "end_turn", content: [
+    { type: "text", text: '```json\n{"action":"wait","wait_minutes":600,"plan":"Ask about the exam"}\n```' },
+  ] } };
+  const history = [{ role: "user", content: "exam tomorrow", createdAt: new Date() }];
+  assert.deepEqual(await decideCheckIn({ name: "Milo" }, history), {
+    action: "wait", waitMinutes: 600, plan: "Ask about the exam",
+  });
+  const [{ body }] = requests;
+  assert.equal(body.model, "claude-sonnet-5-6");
+  assert.match(body.system, /Return only JSON/);
+  assert.match(body.messages[0].content, /exam tomorrow/);
+  assert.equal("response_format" in body, false);
 });
 
 test("Gemini is the default, and Claude settings are checked at startup", () => {

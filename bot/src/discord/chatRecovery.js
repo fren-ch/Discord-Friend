@@ -3,6 +3,7 @@ const {
   createConversation,
   getConversationByCharacter,
   getConversationByThread,
+  getUserSettings,
   claimGreetingDelivery,
   recordGreetingDelivery,
   markGreetingFailure,
@@ -10,7 +11,7 @@ const {
 const { sendCharacterMessage } = require("../discord/characterWebhooks");
 const { DEFAULT_AVATAR_URL } = require("../ai/characterAvatar");
 const { generateCharacterGreeting } = require("../ai/gemini");
-const { getNextCheckInAt } = require("./checkIns");
+const { CHECK_INS_ENABLED, getNextCheckInAt } = require("./checkIns");
 
 class ChatSetupError extends Error {}
 
@@ -101,6 +102,7 @@ async function openCharacterChat(interaction, character) {
   });
   let thread;
   const resumed = Boolean(conversation);
+  let tip = null;
 
   if (conversation) {
     try {
@@ -114,6 +116,10 @@ async function openCharacterChat(interaction, character) {
     if (thread.archived) await thread.setArchived(false);
     await thread.members.add(ownerUserId);
   } else {
+    const settings = await getUserSettings(ownerUserId);
+    if (CHECK_INS_ENABLED && settings?.checkInsEnabled !== false && !settings?.timeZone) {
+      tip = `${character.name} may message you first sometimes. Use /character checkins to set your time zone or turn this off.`;
+    }
     let greeting = character.greeting?.trim();
     if (!greeting) {
       try {
@@ -149,7 +155,7 @@ async function openCharacterChat(interaction, character) {
         ownerUserId,
         characterId: character._id,
         greeting,
-        nextCheckInAt: getNextCheckInAt(new Date(), character),
+        nextCheckInAt: getNextCheckInAt(new Date(), character, [], settings),
       });
     } catch (error) {
       // A lost database acknowledgement can look like a failed insert.
@@ -176,7 +182,7 @@ async function openCharacterChat(interaction, character) {
   }
 
   const warning = await ensureGreeting(thread, conversation, character, ownerUserId);
-  return { thread, resumed, warning };
+  return { thread, resumed, warning, tip };
 }
 
 module.exports = { openCharacterChat, ChatSetupError };

@@ -12,9 +12,13 @@ function setup({
   avatarGate,
   checkedBatches,
   croppedAvatar = null,
+  storeError,
+  updateResult = true,
 } = {}) {
   const saved = [];
   const updated = [];
+  const stored = [];
+  const removed = [];
   const lookups = [];
   let avatarCalls = 0;
   let released = 0;
@@ -50,9 +54,9 @@ function setup({
         },
         getCharactersByOwner: async () => [],
         getCharacterById: async (id, owner) => saved.find((character) => character._id === id && character.ownerUserId === owner),
-        async updateCharacterAvatar(id, owner, avatarUrl) {
-          updated.push({ id, owner, avatarUrl });
-          return true;
+        async updateCharacterAvatar(id, owner, avatarUrl, avatarEmojiId = null) {
+          updated.push({ id, owner, avatarUrl, avatarEmojiId });
+          return updateResult;
         },
         async saveCharacter(character) {
           if (saveError) throw saveError;
@@ -61,12 +65,22 @@ function setup({
           return document;
         },
       };
-      if (name === "../commands/character") return { buildCharacterDetailsModal() {} };
+      if (name === "./characterEdit") return { voiceButtonRow: id => ({ voiceButtonFor: id }) };
+      if (name === "../discord/avatarStorage") return {
+        async storeAvatar(client, image) {
+          if (storeError) throw storeError;
+          stored.push(image);
+          return { url: "https://cdn.discordapp.com/emojis/new.png", emojiId: "new" };
+        },
+        async removeStoredAvatar(client, emojiId) { if (emojiId) removed.push(emojiId); },
+      };
       if (name === "../ai/gemini") return {
         async generateCharacterGreeting(character) { return `Hi, I'm ${character.name}!`; },
       };
       if (name === "../ai/avatarCrop") return {
+        MAX_IMAGE_BYTES: 10 * 1024 * 1024,
         async cropUploadedAvatar() { return croppedAvatar; },
+        async downloadImage() { return "original-pixels"; },
       };
       if (name === "../ai/characterAvatar") return {
         async findCharacterAvatars(character, excludedUrls, onImagesChecked) {
@@ -109,7 +123,7 @@ function setup({
     },
   };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../src/interactions/characterModal.js"), "utf8"), context);
-  return { ...context.module.exports, saved, updated, lookups, released: () => released };
+  return { ...context.module.exports, saved, updated, stored, removed, lookups, released: () => released };
 }
 
 function interaction(backstory = "") {
@@ -139,47 +153,55 @@ function avatarCommandInteraction(characterId) {
   return command;
 }
 
-test("uploaded avatar saves the Discord URL for the cropped image", async () => {
-  const croppedAvatar = Buffer.from("cropped-pixels");
-  const bot = setup({ croppedAvatar });
+const upload = { contentType: "image/png", size: 1000, url: "https://cdn.discordapp.com/attachments/original.png?ex=1" };
+
+test("uploaded avatar saves a stored copy instead of the expiring attachment link", async () => {
+  for (const croppedAvatar of ["cropped-pixels", null]) {
+    const bot = setup({ croppedAvatar });
+    await bot.handleCharacterModal(interaction());
+    bot.saved[0].avatarEmojiId = "old";
+    const command = avatarCommandInteraction("saved-character");
+    command.options.getAttachment = () => upload;
+    await bot.handleCharacterAvatarCommand(command);
+    assert.deepEqual(bot.stored, [croppedAvatar || "original-pixels"]);
+    assert.equal(bot.updated[0].avatarUrl, "https://cdn.discordapp.com/emojis/new.png");
+    assert.equal(bot.updated[0].avatarEmojiId, "new");
+    assert.deepEqual(bot.removed, ["old"]);
+    assert.match(command.replies.at(-1).content, croppedAvatar ? /cropped around the face/ : /whole image/);
+    assert.equal(bot.released(), 2);
+  }
+});
+
+test("failed avatar storage does not overwrite the saved avatar", async () => {
+  const bot = setup({ storeError: new Error("Upload failed") });
   await bot.handleCharacterModal(interaction());
   const command = avatarCommandInteraction("saved-character");
-  command.options.getAttachment = () => ({ contentType: "image/png", url: "https://cdn.discordapp.com/original.png" });
-  command.editReply = async value => {
-    command.replies.push(value);
-    return { attachments: { first: () => ({ url: "https://cdn.discordapp.com/cropped.png" }) } };
-  };
+  command.options.getAttachment = () => upload;
   await bot.handleCharacterAvatarCommand(command);
-  assert.equal(command.replies[0].files[0].attachment, croppedAvatar);
-  assert.equal(bot.updated[0].avatarUrl, "https://cdn.discordapp.com/cropped.png");
-  assert.match(command.replies.at(-1).content, /cropped around the face/);
+  assert.equal(bot.updated.length, 0);
+  assert.equal(bot.removed.length, 0);
+  assert.match(command.replies[0].content, /couldn't update/);
   assert.equal(bot.released(), 2);
 });
 
-test("uploaded avatar keeps the original when cropping is unavailable", async () => {
+test("a stored avatar is removed when its character is already gone", async () => {
+  const bot = setup({ updateResult: false });
+  await bot.handleCharacterModal(interaction());
+  const command = avatarCommandInteraction("saved-character");
+  command.options.getAttachment = () => upload;
+  await bot.handleCharacterAvatarCommand(command);
+  assert.deepEqual(bot.removed, ["new"]);
+  assert.match(command.replies[0], /could not find/);
+});
+
+test("uploads over the size limit are refused with the reason", async () => {
   const bot = setup();
   await bot.handleCharacterModal(interaction());
   const command = avatarCommandInteraction("saved-character");
-  command.options.getAttachment = () => ({ contentType: "image/png", url: "https://cdn.discordapp.com/original.png" });
+  command.options.getAttachment = () => ({ ...upload, size: 11 * 1024 * 1024 });
   await bot.handleCharacterAvatarCommand(command);
-  assert.equal(bot.updated[0].avatarUrl, "https://cdn.discordapp.com/original.png");
-  assert.equal(command.replies[0].files, undefined);
-  assert.match(command.replies[0].content, /kept the original/);
-});
-
-test("failed crop upload does not overwrite the saved avatar", async () => {
-  const bot = setup({ croppedAvatar: Buffer.from("cropped-pixels") });
-  await bot.handleCharacterModal(interaction());
-  const command = avatarCommandInteraction("saved-character");
-  command.options.getAttachment = () => ({ contentType: "image/png", url: "https://cdn.discordapp.com/original.png" });
-  command.editReply = async value => {
-    if (value.files) throw new Error("Upload failed");
-    command.replies.push(value);
-  };
-  await bot.handleCharacterAvatarCommand(command);
-  assert.equal(bot.updated.length, 0);
-  assert.match(command.replies[0].content, /couldn't update/);
-  assert.equal(bot.released(), 2);
+  assert.match(command.replies[0], /smaller than 10 MB/);
+  assert.equal(bot.stored.length, 0);
 });
 
 test("blank and whitespace-only backstories save without a second prompt", async () => {
@@ -191,7 +213,7 @@ test("blank and whitespace-only backstories save without a second prompt", async
     assert.equal(bot.saved[0].avatarUrl, "https://example.com/avatar.png");
     assert.equal(bot.saved[0].greeting, "Hi, I'm Test!");
     assert.match(form.replies[0].content, /Created Test.*Choose an avatar image below/);
-    assert.equal(form.replies[0].components.length, 2);
+    assert.equal(form.replies[0].components.length, 3);
     assert.equal(form.replies[0].embeds.length, 2);
     assert.equal(form.replies[0].components[0].components[0].options.length, 2);
     assert.equal(form.replies[0].components[1].components[0].label, "Show 10 different");
@@ -209,7 +231,7 @@ test("avatar lookup failure still saves the character", async () => {
   assert.match(form.replies[0].content, /Test was saved, but I couldn't find a suitable picture/);
   assert.match(form.replies[0].content, /upload a picture manually using \/character avatar: select your character and attach a picture with the image option/);
   assert.match(form.replies[0].content, /chat with Test by using \/character chat/);
-  assert.equal(form.replies[0].components.length, 1);
+  assert.equal(form.replies[0].components.length, 2);
   assert.equal(bot.released(), 1);
 });
 
@@ -429,7 +451,7 @@ test("a supplied backstory saves immediately without a second step", async () =>
   await bot.handleCharacterModal(form);
   assert.equal(bot.saved.length, 1);
   assert.equal(bot.saved[0].backstory, "A character background");
-  assert.equal(form.replies[0].components.length, 2);
+  assert.equal(form.replies[0].components.length, 3);
   assert.match(form.replies[0].content, /chat with Test by using \/character chat/);
 });
 

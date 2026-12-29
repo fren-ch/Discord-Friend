@@ -113,11 +113,21 @@ async function getCharacterById(id, ownerUserId) {
   });
 }
 
-async function updateCharacterAvatar(id, ownerUserId, avatarUrl) {
+async function updateCharacterProfile(id, ownerUserId, changes) {
   if (!ObjectId.isValid(id)) return false;
   const result = await getCollection().updateOne(
     { _id: new ObjectId(id), ownerUserId },
-    { $set: { avatarUrl, updatedAt: new Date() } }
+    { $set: { ...changes, updatedAt: new Date() } }
+  );
+  return result.matchedCount === 1;
+}
+
+// avatarEmojiId is set only for uploaded avatars, which the bot stores itself.
+async function updateCharacterAvatar(id, ownerUserId, avatarUrl, avatarEmojiId = null) {
+  if (!ObjectId.isValid(id)) return false;
+  const result = await getCollection().updateOne(
+    { _id: new ObjectId(id), ownerUserId },
+    { $set: { avatarUrl, avatarEmojiId, updatedAt: new Date() } }
   );
   return result.matchedCount === 1;
 }
@@ -582,6 +592,7 @@ module.exports = {
   getDatabase,
   saveCharacter,
   updateCharacterAvatar,
+  updateCharacterProfile,
   recordAvatarImagesChecked,
   getCharactersByOwner,
   getCharacterById,

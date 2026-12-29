@@ -32,6 +32,23 @@ const characterCommand = new SlashCommandBuilder()
   )
   .addSubcommand((subcommand) =>
     subcommand
+      .setName("list")
+      .setDescription("List your characters")
+  )
+  .addSubcommand((subcommand) =>
+    subcommand
+      .setName("edit")
+      .setDescription("Edit one of your characters")
+      .addStringOption((option) =>
+        option
+          .setName("character")
+          .setDescription("Choose your character")
+          .setRequired(true)
+          .setAutocomplete(true)
+      )
+  )
+  .addSubcommand((subcommand) =>
+    subcommand
       .setName("chat")
       .setDescription("Chat with an existing character")
       .addStringOption((option) =>
@@ -146,7 +163,11 @@ async function deployCommands() {
   console.log("Registered /character globally.");
 }
 
-deployCommands().catch((error) => {
-  console.error("Command registration failed:", error.message);
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  deployCommands().catch((error) => {
+    console.error("Command registration failed:", error.message);
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { characterCommand };

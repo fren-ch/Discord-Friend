@@ -1,4 +1,4 @@
-// This file handle create list, and view commands for the bot
+// Builds the forms used to create and edit characters
 
 
 
@@ -11,13 +11,14 @@ const {
   TextInputStyle,
 } = require("discord.js");
 
-function addField(modal, field) {
+function addField(modal, field, value) {
     const input = new TextInputBuilder()
         .setCustomId(field.id)
         .setStyle(field.style)
         .setPlaceholder(field.placeholder)
         .setRequired(field.required)
         .setMaxLength(field.maxLength);
+    if (value) input.setValue(value.slice(0, field.maxLength));
 
     const label = new LabelBuilder()
         .setLabel(field.label)
@@ -26,10 +27,11 @@ function addField(modal, field) {
     modal.addLabelComponents(label);
 }
 
-function buildCharacterModal() {
+// Pass a saved character to edit it, or nothing to create a new one.
+function buildCharacterModal(character) {
     const modal = new ModalBuilder()
-        .setCustomId("character:create")
-        .setTitle("Create Character");
+        .setCustomId(character ? `character:edit:profile:${character._id}` : "character:create")
+        .setTitle(character ? "Edit Character" : "Create Character");
 
     const fields = [
         {
@@ -67,7 +69,7 @@ function buildCharacterModal() {
     ];
 
     for (const field of fields) {
-        addField(modal, field);
+        addField(modal, field, character?.[field.id]);
     }
 
     const originalCharacterLabel = new LabelBuilder()
@@ -75,11 +77,42 @@ function buildCharacterModal() {
         .setCheckboxComponent(
             new CheckboxBuilder()
                 .setCustomId("originalCharacter")
-                .setDefault(false)
+                .setDefault(character?.originalCharacter ?? false)
         );
     modal.addLabelComponents(originalCharacterLabel);
 
     return modal;
 }
 
-module.exports = { buildCharacterModal };
+function buildCharacterVoiceModal(character) {
+    const modal = new ModalBuilder()
+        .setCustomId(`character:edit:voice:${character._id}`)
+        .setTitle("Speaking Style and Greeting");
+
+    const fields = [
+        {
+        id: "speakingStyle",
+        label: "Speaking style (optional)",
+        placeholder: "Short, casual replies with occasional jokes",
+        required: false,
+        maxLength: 500,
+        style: TextInputStyle.Paragraph,
+        },
+        {
+        id: "greeting",
+        label: "Greeting (optional)",
+        placeholder: "Leave blank to generate one from the character profile",
+        required: false,
+        maxLength: 500,
+        style: TextInputStyle.Paragraph,
+        },
+    ];
+
+    for (const field of fields) {
+        addField(modal, field, character[field.id]);
+    }
+
+    return modal;
+}
+
+module.exports = { buildCharacterModal, buildCharacterVoiceModal };

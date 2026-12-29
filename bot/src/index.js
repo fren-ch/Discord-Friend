@@ -36,7 +36,16 @@ const {
 } = require("./interactions/checkInSettings");
 const { buildCharacterInput } = require("./ai/characterInput");
 const { generateCharacterReply } = require("./ai/gemini");
+const { checkChatSettings, getChatModel } = require("./ai/model");
 const { DEFAULT_AVATAR_URL } = require("./ai/characterAvatar");
+const { createMessageInbox } = require("./discord/messageInbox");
+const {
+  getPauseBetweenMessages,
+  getReadingDelay,
+  getTypingDelay,
+  splitDiscordReply,
+  wait,
+} = require("./discord/pacing");
 const { getNextCheckInAt, startCheckInScheduler } = require("./discord/checkIns");
 const {
   connectToDatabase,
@@ -58,6 +67,7 @@ const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMessages,
+    GatewayIntentBits.GuildMessageTyping,
     GatewayIntentBits.MessageContent,
   ],
 });
@@ -77,100 +87,34 @@ client.once(Events.ClientReady, (readyClient) => {
 // Each thread processes one message at a time.
 const openingConversations = new Set();
 const conversationQueues = new Map();
-const MAX_CHAT_MESSAGE_LENGTH = 420;
-const sentenceSegmenter = new Intl.Segmenter(undefined, {
-  granularity: "sentence",
+const inbox = createMessageInbox({ isStopping: () => lifecycle.stopping });
+
+client.on(Events.TypingStart, (typing) => {
+  if (!typing.user?.bot) inbox.typing(typing.channel.id);
 });
 
-// Split replies into short, sentence-sized messages rather than large blocks.
-function splitDiscordReply(text) {
-  const chunks = [];
-  let chunk = "";
+// Reads for a moment, then shows the typing indicator until the reply is ready.
+// Returns the replies and how long the indicator has been showing.
+async function generateReplyWhileTyping(channel, aiInput, userMessage) {
+  const generating = generateCharacterReply(aiInput);
+  // Handled below; this only stops an early failure from counting as unhandled.
+  generating.catch(() => {});
+  await wait(getReadingDelay(userMessage));
 
-  const flush = () => {
-    if (chunk) {
-      chunks.push(chunk);
-      chunk = "";
-    }
-  };
-
-  const appendSentence = (sentence) => {
-    const candidate = chunk ? `${chunk} ${sentence}` : sentence;
-    if (
-      candidate.length <= MAX_CHAT_MESSAGE_LENGTH &&
-      (!chunk || Math.random() < 0.5)
-    ) {
-      chunk = candidate;
-      return;
-    }
-
-    flush();
-
-    if (sentence.length <= MAX_CHAT_MESSAGE_LENGTH) {
-      chunk = sentence;
-      return;
-    }
-
-    for (const word of sentence.match(/\S+/gu) || [sentence]) {
-      if (word.length > MAX_CHAT_MESSAGE_LENGTH) {
-        flush();
-        const characters = Array.from(word);
-        for (let index = 0; index < characters.length; index += MAX_CHAT_MESSAGE_LENGTH) {
-          chunks.push(
-            characters.slice(index, index + MAX_CHAT_MESSAGE_LENGTH).join("")
-          );
-        }
-        continue;
-      }
-
-      const wordCandidate = chunk ? `${chunk} ${word}` : word;
-      if (wordCandidate.length > MAX_CHAT_MESSAGE_LENGTH) {
-        flush();
-      }
-      chunk = chunk ? `${chunk} ${word}` : word;
-    }
-    flush();
-  };
-
-  for (const paragraph of text.split(/\n+/u)) {
-    for (const { segment } of sentenceSegmenter.segment(paragraph.trim())) {
-      const sentence = segment.trim();
-      if (sentence) {
-        appendSentence(sentence);
-      }
-    }
-    flush();
-  }
-
-  return chunks;
-}
-
-function wait(milliseconds) {
-  return new Promise((resolve) => setTimeout(resolve, milliseconds));
-}
-
-function getCompositionDelay(text) {
-  const typingRate = 10 + Math.random() * 4;
-  return Math.min(7000, Math.max(700, 500 + text.length * typingRate));
-}
-
-async function generateReplyWhileTyping(channel, aiInput) {
-  await channel.sendTyping();
-
-  const typingRefresh = setInterval(() => {
-    channel.sendTyping().catch((error) => {
-      console.error("Typing indicator refresh failed:", error);
-    });
-  }, 8000);
+  const typingSince = performance.now();
+  const showTyping = () => channel.sendTyping().catch((error) => {
+    console.error("Typing indicator failed:", error);
+  });
+  void showTyping();
+  const typingRefresh = setInterval(showTyping, 8000);
 
   try {
-    return await generateCharacterReply(aiInput);
+    const replies = await generating;
+    return { replies, typedMs: performance.now() - typingSince };
   } finally {
     clearInterval(typingRefresh);
   }
 }
-
-
 
 client.on(Events.MessageCreate, lifecycle.handle(async (message) => {
   if (message.author.bot || message.webhookId) {
@@ -210,11 +154,17 @@ client.on(Events.MessageCreate, lifecycle.handle(async (message) => {
   const receivedAt = performance.now();
 
   let releaseChat;
+  let joined = false;
   try {
     // Check ownership before reserving a slot; reload history in the queue.
     const ownedConversation = await getConversationByThread(threadId, message.author.id);
     if (!ownedConversation) return;
-    releaseChat = reserveChat(message.author.id);
+    // A message sent before the character starts answering joins the same reply.
+    joined = inbox.join(threadId, message);
+    if (!joined) {
+      releaseChat = reserveChat(message.author.id);
+      inbox.open(threadId, message);
+    }
     const checkInCharacter = await getCharacterById(
       ownedConversation.characterId.toString(), message.author.id
     );
@@ -226,7 +176,15 @@ client.on(Events.MessageCreate, lifecycle.handle(async (message) => {
       ], await getUserSettings(message.author.id))
     );
   } catch (error) {
-    releaseChat?.();
+    // The message is already waiting for a reply, so only its timer update failed.
+    if (joined) {
+      console.error("Check-in activity update failed:", error);
+      return;
+    }
+    if (releaseChat) {
+      inbox.discard(threadId);
+      releaseChat();
+    }
     if (!(error instanceof LimitError)) {
       console.error("Chat admission failed:", error);
     }
@@ -238,12 +196,14 @@ client.on(Events.MessageCreate, lifecycle.handle(async (message) => {
     }).catch(() => {});
     return;
   }
+  if (joined) return;
+
   const previousTask =
     conversationQueues.get(threadId) || Promise.resolve();
 
   const task = previousTask.catch(() => {}).then(async () => {
     let exchangeSaved = false;
-    let stage = "loadConversation";
+    let stage = "waitForPause";
     const timings = { queueWaitMs: Math.round(performance.now() - receivedAt) };
     let stageStartedAt = performance.now();
     const finishStage = (nextStage) => {
@@ -253,6 +213,9 @@ client.on(Events.MessageCreate, lifecycle.handle(async (message) => {
     };
 
     try {
+      const userMessage = await inbox.collect(threadId);
+      finishStage("loadConversation");
+
       // Load history after earlier messages have finished.
       const conversation = await getConversationByThread(
         threadId,
@@ -277,23 +240,20 @@ client.on(Events.MessageCreate, lifecycle.handle(async (message) => {
       const aiInput = buildCharacterInput(
         character,
         conversation.messages || [],
-        message.content
+        userMessage
       );
+      finishStage("generate");
 
-      finishStage("thinking");
-      if (Math.random() < 0.5) {
-        await wait(700 + Math.floor(Math.random() * 1100));
-      }
-      finishStage("gemini");
-
-      const replies = await generateReplyWhileTyping(message.channel, aiInput);
+      const { replies, typedMs } = await generateReplyWhileTyping(
+        message.channel, aiInput, userMessage
+      );
       const replyMessageGroups = replies.map(splitDiscordReply);
       finishStage("saveExchange");
 
       await saveConversationExchange({
         conversationId: conversation._id,
         ownerUserId: message.author.id,
-        userMessage: message.content,
+        userMessage,
         assistantReplies: replyMessageGroups.flat(),
         userCreatedAt: message.createdAt,
       });
@@ -301,45 +261,26 @@ client.on(Events.MessageCreate, lifecycle.handle(async (message) => {
 
       exchangeSaved = true;
 
-
-
-
-
-
-
-      for (
-        let replyIndex = 0;
-        replyIndex < replyMessageGroups.length;
-        replyIndex += 1
-      ) {
-        const messages = replyMessageGroups[replyIndex];
-        for (
-          let messageIndex = 0;
-          messageIndex < messages.length;
-          messageIndex += 1
-        ) {
-          if (replyIndex > 0 || messageIndex > 0) {
-            const isFollowUp = messageIndex === 0;
-            const pause = isFollowUp
-              ? 5640 + Math.floor(Math.random() * 1010)
-              : 3650 + Math.floor(Math.random() * 1990);
-            await wait(pause);
-          }
-
-          const content = messages[messageIndex];
-          await message.channel.sendTyping();
-          await wait(getCompositionDelay(content));
-          await sendCharacterMessage(message.channel, {
-            username: character.name,
-            avatarURL: character.avatarUrl || DEFAULT_AVATAR_URL,
-            content,
-          });
+      for (const [index, content] of replyMessageGroups.flat().entries()) {
+        let typingDelay = getTypingDelay(content);
+        if (index === 0) {
+          // The indicator already showed while the reply was being written.
+          typingDelay = Math.max(300, typingDelay - typedMs);
+        } else {
+          await wait(getPauseBetweenMessages());
         }
+        await message.channel.sendTyping();
+        await wait(typingDelay);
+        await sendCharacterMessage(message.channel, {
+          username: character.name,
+          avatarURL: character.avatarUrl || DEFAULT_AVATAR_URL,
+          content,
+        });
       }
       finishStage("complete");
       console.log("Character reply timing:", {
         messageId: message.id,
-        model: process.env.GEMINI_MODEL || "gemini-3.8-flash",
+        model: getChatModel(),
         ...timings,
         totalMs: Math.round(performance.now() - receivedAt),
       });
@@ -695,6 +636,8 @@ client.on(Events.InteractionCreate, lifecycle.handle(async (interaction) => {
 }));
 
 async function startBot() {
+  checkChatSettings();
+  console.log(`Chat model: ${getChatModel()}`);
   await connectToDatabase();
   // A signal may arrive while MongoDB is connecting.
   if (lifecycle.stopping) return;

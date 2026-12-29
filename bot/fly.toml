@@ -1,0 +1,22 @@
+# Fly.io setup. The app name is passed with -a, because names are global.
+# Steps are in README.md under "Deploy to Fly.io".
+primary_region = "iad"
+kill_signal = "SIGTERM"
+# The bot gives running replies up to 30 seconds to finish (src/lifecycle.js).
+kill_timeout = 35
+
+[build]
+  dockerfile = "Dockerfile"
+
+[deploy]
+  # Registers the slash commands first. A bad Discord token stops the deploy here.
+  release_command = "node src/deploy-commands.js"
+
+# No [http_service]: the bot only makes outgoing connections, so it has no
+# public address and never sleeps.
+[[restart]]
+  policy = "always"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

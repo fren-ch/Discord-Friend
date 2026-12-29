@@ -1,3 +1,4 @@
+const { getChatProvider, getGeminiModel } = require("./model");
 const { generateWithLimit } = require("../limits/requestLimits");
 const { GoogleGenAI } = require("@google/genai");
 const { getCheckInPolicy, MAX_WAIT_MINUTES } = require("./checkInPolicy");
@@ -42,6 +43,15 @@ function getAIClient() {
   return ai;
 }
 
+// Returns the function that writes in the character's voice, for the provider
+// CHAT_PROVIDER picks. A missing key throws here, before a prompt is built.
+function chatGenerator() {
+  if (getChatProvider() === "claude") return require("./claude").generateWithClaude;
+  const client = getAIClient();
+  return (params, options) =>
+    generateWithLimit(client, { model: getGeminiModel(), ...params }, options);
+}
+
 async function generateCharacterGreeting(character) {
   if (character.greeting?.trim()) return character.greeting.trim();
   try {
@@ -60,8 +70,7 @@ async function generateAIGreeting(character) {
     backstory: character.backstory || "",
     speakingStyle: character.speakingStyle || "",
   };
-  const response = await generateWithLimit(getAIClient(), {
-    model: process.env.GEMINI_MODEL || "gemini-3.8-flash",
+  const response = await chatGenerator()({
     system_instruction: [
       "Write the first greeting this fictional character sends when a new",
       "private conversation opens.",
@@ -145,22 +154,22 @@ function parseCheckInDecision(output) {
   try {
     answer = JSON.parse(text);
   } catch {
-    throw new Error("Gemini did not return a readable check-in decision");
+    throw new Error("The model did not return a readable check-in decision");
   }
   const plan = typeof answer?.plan === "string" ? answer.plan.trim().slice(0, 300) : "";
   if (answer?.action === "stop") return { action: "stop" };
   if (answer?.action === "wait") {
     const waitMinutes = Number(answer.wait_minutes);
     if (!Number.isFinite(waitMinutes) || waitMinutes <= 0) {
-      throw new Error("Gemini returned a check-in wait without a usable time");
+      throw new Error("The model returned a check-in wait without a usable time");
     }
     return { action: "wait", waitMinutes, plan };
   }
-  if (answer?.action !== "send") throw new Error("Gemini returned an unknown check-in action");
+  if (answer?.action !== "send") throw new Error("The model returned an unknown check-in action");
   const message = typeof answer.message === "string" ? answer.message.trim() : "";
-  if (!message) throw new Error("Gemini did not return a character check-in");
+  if (!message) throw new Error("The model did not return a character check-in");
   if (message.length > 500) {
-    throw new Error("Gemini returned a character check-in over 500 characters");
+    throw new Error("The model returned a character check-in over 500 characters");
   }
   return { action: "send", message };
 }
@@ -188,7 +197,7 @@ async function decideCheckIn(character, history, {
     rejected.push(decision.message);
   }
   // The scheduler will retry later; never send a known duplicate as a fallback.
-  throw new Error("Gemini repeatedly returned a duplicate character check-in");
+  throw new Error("The model repeatedly returned a duplicate character check-in");
 }
 
 async function requestCheckInDecision(character, history, {
@@ -210,8 +219,7 @@ async function requestCheckInDecision(character, history, {
     .map(({ role, content, createdAt }) => ({ role, sent: describeAge(createdAt, now), content }));
   const lastUserMessage = messages.filter((message) => message.role === "user").at(-1);
 
-  const response = await generateWithLimit(getAIClient(), {
-    model: process.env.GEMINI_MODEL || "gemini-3.8-flash",
+  const response = await chatGenerator()({
     system_instruction: [
       "You are the private judgment of a fictional character who chats with a user on Discord.",
       "The user has gone quiet. Decide whether this character would message first right now.",
@@ -259,6 +267,7 @@ async function requestCheckInDecision(character, history, {
       rejected_duplicate_drafts: rejected,
     }),
     store: false,
+    // Gemini enforces this schema. Claude follows the JSON instruction above.
     response_format: {
       type: "text", mime_type: "application/json", schema: CHECK_IN_DECISION_SCHEMA,
     },
@@ -271,14 +280,10 @@ async function requestCheckInDecision(character, history, {
 }
 
 async function generateCharacterReply(aiInput) {
-  const client = getAIClient();
-
   // Send the saved messages as a labeled conversation transcript.
   const transcript = JSON.stringify(aiInput.messages, null, 2);
 
-  const response = await generateWithLimit(client, {
-    model: process.env.GEMINI_MODEL || "gemini-3.8-flash",
-
+  const response = await chatGenerator()({
     system_instruction: [
       aiInput.systemInstruction,
       "",

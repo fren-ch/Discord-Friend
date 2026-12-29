@@ -32,7 +32,7 @@ const {
 } = require("./interactions/characterModal");
 const { buildCharacterInput } = require("./ai/characterInput");
 const { generateCharacterReply } = require("./ai/gemini");
-const { getGeminiModel } = require("./ai/model");
+const { checkChatSettings, getChatModel } = require("./ai/model");
 const { DEFAULT_AVATAR_URL } = require("./ai/characterAvatar");
 const { getNextCheckInAt, startCheckInScheduler } = require("./discord/checkIns");
 const {
@@ -279,7 +279,7 @@ client.on(Events.MessageCreate, lifecycle.handle(async (message) => {
       if (Math.random() < 0.5) {
         await wait(700 + Math.floor(Math.random() * 1100));
       }
-      finishStage("gemini");
+      finishStage("generate");
 
       const replies = await generateReplyWhileTyping(message.channel, aiInput);
       const replyMessageGroups = replies.map(splitDiscordReply);
@@ -334,7 +334,7 @@ client.on(Events.MessageCreate, lifecycle.handle(async (message) => {
       finishStage("complete");
       console.log("Character reply timing:", {
         messageId: message.id,
-        model: getGeminiModel(),
+        model: getChatModel(),
         ...timings,
         totalMs: Math.round(performance.now() - receivedAt),
       });
@@ -676,6 +676,8 @@ client.on(Events.InteractionCreate, lifecycle.handle(async (interaction) => {
 }));
 
 async function startBot() {
+  checkChatSettings();
+  console.log(`Chat model: ${getChatModel()}`);
   await connectToDatabase();
   // A signal may arrive while MongoDB is connecting.
   if (lifecycle.stopping) return;

@@ -12,6 +12,7 @@
     "deploy:commands": "node src/deploy-commands.js"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@google/genai": "^2.32.0",
     "discord.js": "^14.29.0",
     "dotenv": "^18.0.10",

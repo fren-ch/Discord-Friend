@@ -1,23 +1,32 @@
 const { ChannelType } = require("discord.js");
 const {
   claimCheckIn,
+  deferCheckIn,
   getDueCheckIns,
+  getUserSettings,
   getCharacterById,
   getConversationByThread,
   markCheckInFailure,
   recordCheckInDelivery,
   recoverStaleCheckIns,
 } = require("../database/characters");
-const { generateCharacterCheckIn } = require("../ai/gemini");
+const { decideCheckIn } = require("../ai/gemini");
 const { sendCharacterMessage } = require("./characterWebhooks");
 const { DEFAULT_AVATAR_URL } = require("../ai/characterAvatar");
-const { getNextCheckInAt } = require("../ai/checkInPolicy");
+const {
+  MAX_CHECK_IN_DECISIONS,
+  getFollowUpAt,
+  getNextCheckInAt,
+  getReconsiderAt,
+  nextAllowedTime,
+} = require("../ai/checkInPolicy");
 
 // Set false to disable all proactive character check-ins.
 const CHECK_INS_ENABLED = true;
 const CHECK_IN_INTERVAL_MS = 60_000;
 const CHECK_IN_BATCH_SIZE = 10;
 const STALE_CHECK_IN_MS = 10 * 60 * 1000;
+const FAILURE_RETRY_MINUTES = 60;
 
 async function processDueCheckIns(client) {
   const now = new Date();
@@ -27,8 +36,25 @@ async function processDueCheckIns(client) {
     const conversation = await claimCheckIn(candidate._id, new Date());
     if (!conversation) continue;
 
-    let stage = "loadCharacter";
+    const attemptedAt = conversation.checkInAttemptedAt;
+    const history = conversation.messages || [];
+    const decisionCount = (conversation.checkInDecisionCount || 0) + 1;
+    let settings = null;
+    let stage = "loadSettings";
     try {
+      settings = await getUserSettings(conversation.ownerUserId);
+      if (settings?.checkInsEnabled === false || decisionCount > MAX_CHECK_IN_DECISIONS) {
+        await deferCheckIn(conversation._id, attemptedAt, { nextCheckInAt: null });
+        continue;
+      }
+      // Quiet hours are checked before the model is called, so nights cost nothing.
+      const allowedAt = nextAllowedTime(attemptedAt, settings, history, conversation.createdAt);
+      if (!allowedAt || allowedAt > attemptedAt) {
+        await deferCheckIn(conversation._id, attemptedAt, { nextCheckInAt: allowedAt });
+        continue;
+      }
+
+      stage = "loadCharacter";
       const character = await getCharacterById(
         conversation.characterId.toString(),
         conversation.ownerUserId
@@ -43,31 +69,50 @@ async function processDueCheckIns(client) {
       if (!thread || thread.type !== ChannelType.PrivateThread) {
         throw new Error("Character check-in thread is unavailable");
       }
-      if (thread.archived) await thread.setArchived(false);
-      await thread.members.add(conversation.ownerUserId);
 
-      stage = "generate";
-      const content = await generateCharacterCheckIn(
-        character,
-        conversation.messages || [],
-        conversation.recentCheckIns || []
-      );
+      stage = "decide";
+      const unansweredCount = conversation.checkInUnansweredCount || 0;
+      const decision = await decideCheckIn(character, history, {
+        recentCheckIns: conversation.recentCheckIns || [],
+        plan: conversation.checkInPlan || "",
+        unansweredCount,
+        timeZone: settings?.timeZone || null,
+      });
+      if (decision.action !== "send") {
+        await deferCheckIn(conversation._id, attemptedAt, {
+          nextCheckInAt: decision.action === "wait"
+            ? getReconsiderAt(new Date(), decision.waitMinutes, decisionCount,
+              settings, history, conversation.createdAt)
+            : null,
+          decisionCount,
+          plan: decision.plan || null,
+        });
+        continue;
+      }
 
       // A user message or pause request during generation cancels this check-in.
       const current = await getConversationByThread(conversation.threadId, conversation.ownerUserId);
       if (!current || current.checkInStatus !== "sending" ||
           !current.nextCheckInAt ||
-          current.checkInAttemptedAt?.getTime() !== conversation.checkInAttemptedAt?.getTime()) continue;
+          current.checkInAttemptedAt?.getTime() !== attemptedAt?.getTime()) continue;
+
+      if (thread.archived) await thread.setArchived(false);
+      await thread.members.add(conversation.ownerUserId);
 
       stage = "send";
       const sent = await sendCharacterMessage(thread, {
         username: character.name,
         avatarURL: character.avatarUrl || DEFAULT_AVATAR_URL,
-        content,
+        content: decision.message,
       });
 
       stage = "record";
-      await recordCheckInDelivery(conversation._id, content, sent.id);
+      await recordCheckInDelivery(conversation._id, decision.message, sent.id, {
+        followUpAt: getFollowUpAt(new Date(), unansweredCount + 1, decisionCount,
+          character, settings, history, conversation.createdAt),
+        unansweredCount: unansweredCount + 1,
+        decisionCount,
+      });
     } catch (error) {
       const uncertain = stage === "send" || stage === "record";
       const status = Number(error.status);
@@ -76,7 +121,9 @@ async function processDueCheckIns(client) {
       try {
         await markCheckInFailure(conversation._id, {
           uncertain: mayHaveDelivered,
-          retryAt: mayHaveDelivered ? null : getNextCheckInAt(),
+          retryAt: mayHaveDelivered ? null : getReconsiderAt(new Date(),
+            FAILURE_RETRY_MINUTES, decisionCount, settings, history, conversation.createdAt),
+          decisionCount,
         });
       } catch (markError) {
         console.error("Could not save character check-in failure:", {
@@ -87,6 +134,7 @@ async function processDueCheckIns(client) {
       console.error("Character check-in failed:", {
         conversationId: conversation._id.toString(),
         stage,
+        reason: error.message,
         code: error.code,
         status: error.status,
       });
@@ -115,5 +163,6 @@ async function startCheckInScheduler(client) {
 module.exports = {
   CHECK_INS_ENABLED,
   getNextCheckInAt,
+  processDueCheckIns,
   startCheckInScheduler,
 };

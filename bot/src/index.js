@@ -34,6 +34,10 @@ const {
   handleMemoriesCommand,
   handleMemoryComponent,
 } = require("./interactions/memories");
+const {
+  handleCheckInSettingsCommand,
+  respondWithTimeZones,
+} = require("./interactions/checkInSettings");
 const { recallMemories, updateMemories } = require("./memory/longTermMemory");
 const { buildCharacterInput } = require("./ai/characterInput");
 const { generateCharacterReply } = require("./ai/gemini");
@@ -58,6 +62,7 @@ const {
   createConversation,
   getConversationByCharacter,
   getConversationByThread,
+  getUserSettings,
   recordCheckInActivity,
   saveConversationExchange,
 } = require("./database/characters");
@@ -130,6 +135,7 @@ client.on(Events.MessageCreate, lifecycle.handle(async (message) => {
         { name: "/character chat", value: "Start or continue a chat with one of your characters." },
         { name: "/character view", value: "View a saved character's details." },
         { name: "/character avatar", value: "Change a saved character's profile picture." },
+        { name: "/character checkins", value: "Choose if and when characters may message you first." },
         { name: "/character memories", value: "See or delete what a character remembers about you." },
         { name: "/character delete", value: "Delete a character, its memories, and its saved chat history." }
       )
@@ -173,7 +179,7 @@ client.on(Events.MessageCreate, lifecycle.handle(async (message) => {
       message.author.id,
       getNextCheckInAt(message.createdAt, checkInCharacter || {}, [
         ...(ownedConversation.messages || []), { role: "user", content: message.content },
-      ])
+      ], await getUserSettings(message.author.id))
     );
   } catch (error) {
     // The message is already waiting for a reply, so only its timer update failed.
@@ -439,6 +445,15 @@ client.on(Events.InteractionCreate, lifecycle.handle(async (interaction) => {
       return;
     }
 
+    if (
+      interaction.isAutocomplete() &&
+      interaction.commandName === "character" &&
+      interaction.options.getSubcommand() === "checkins"
+    ) {
+      await respondWithTimeZones(interaction);
+      return;
+    }
+
     // Let users select their own characters by name for chat and deletion.
     if (
       interaction.isAutocomplete() &&
@@ -493,10 +508,10 @@ client.on(Events.InteractionCreate, lifecycle.handle(async (interaction) => {
             await interaction.editReply("Please select one of your saved characters.");
             return;
           }
-          const { thread, resumed, warning } = await openCharacterChat(interaction, character);
+          const { thread, resumed, warning, tip } = await openCharacterChat(interaction, character);
           await interaction.editReply({
             content: `${resumed ? "Continue your chat" : "Your chat is ready"} with ${character.name}: <#${thread.id}>` +
-              (warning ? `\n${warning}` : ""),
+              (warning ? `\n${warning}` : "") + (tip ? `\n${tip}` : ""),
             allowedMentions: { parse: [] },
           });
         } catch (error) {
@@ -520,6 +535,11 @@ client.on(Events.InteractionCreate, lifecycle.handle(async (interaction) => {
 
       if (subcommand === "memories") {
         await handleMemoriesCommand(interaction);
+        return;
+      }
+
+      if (subcommand === "checkins") {
+        await handleCheckInSettingsCommand(interaction);
         return;
       }
 

@@ -1,37 +1,23 @@
-const { randomInt } = require("node:crypto");
 const { shouldPauseCheckIns } = require("./checkInPolicy");
-
-const REPLY_LENGTHS = [
-  "A single expressive word.",
-  "A short phrase or sentence fragment, just a few words.",
-  "One natural sentence.",
-  "Two or three natural sentences.",
-  "A longer, talkative reply: several sentences or short paragraphs, as the topic allows.",
-];
 
 function buildCharacterInput(character, history, userMessage) {
   const reservedStyle = /\b(terse|blunt|reserved|minimalist|timid|shy|withdrawn)\b/i
     .test([character.personality, character.speakingStyle].filter(Boolean).join(" "));
   const userExchangeCount = history.filter((message) => message.role === "user").length + 1;
 
-  const lengthRoll = randomInt(REPLY_LENGTHS.length * 2);
-  let replyLength = REPLY_LENGTHS[Math.floor(lengthRoll / 2)];
   let relationshipGuidance = [];
 
   if (reservedStyle && userExchangeCount < 6) {
-    replyLength = "Usually use a complete, concise sentence; a one-word reply should be occasional, not the default.";
     relationshipGuidance = [
       "This relationship is still new. Let trust grow at a believable pace, while responding with complete thoughts.",
       "Shyness or reserve can show in hesitation, careful wording, or understated warmth; it does not require one-word answers.",
     ];
   } else if (reservedStyle && userExchangeCount < 16) {
-    replyLength = "Use a natural conversational reply, usually one or two sentences; vary the length to fit the moment.";
     relationshipGuidance = [
       "The user and character have shared several exchanges. Let growing familiarity make the character more comfortable and open.",
       "Keep a shy or reserved voice if it fits, but answer with complete thoughts and sometimes volunteer a relevant detail or ask a natural question.",
     ];
   } else if (reservedStyle) {
-    replyLength = "Use normal conversational length: answer fully in one or a few sentences, and expand when the topic calls for it.";
     relationshipGuidance = [
       "The conversation has an established history. Let the character show earned comfort and closeness through more open, natural replies.",
       "Do not let a terse, blunt, reserved, minimalist, timid, or shy trait force one-word answers. Preserve the voice through tone and word choice, not by withholding a response.",
@@ -59,35 +45,26 @@ function buildCharacterInput(character, history, userMessage) {
     "Maintain consistency with the character and conversation.",
     "Respond naturally and in character to the user's messages.",
     ...relationshipGuidance,
-    "Vary your reply length like a real person texting: a word, a fragment,",
-    "one sentence, a few sentences, or occasionally a longer message.",
-    "Length preference for this reply (randomly selected):",
-    replyLength,
-    "Apply this preference to the entire reply, including any follow-ups.",
-    "A one-word answer can be complete when it feels natural, but do not",
-    "default to one-word replies or use them to avoid engaging with the user.",
-    "Do not copy the length of prior replies.",
-    "For a one-word reply, normally omit a final period (for example, 'Yeah').",
-    "Include a period when it intentionally adds dramatic emphasis, finality,",
-    "or a deadpan character beat (for example, a decisive 'No.').",
-    "Use question marks, exclamation marks, or ellipses when the tone calls for them.",
-    "For replies of any length, normally omit the final period at the end of",
-    "each message, including follow-ups. Keep periods between sentences so",
-    "the text stays readable. Preserve punctuation within quotes, abbreviations,",
-    "URLs, and code. Keep the dramatic one-word period exception above.",
-    "The user's explicit request and the needs of the conversation take",
-    "priority over this preference. Answer fully when detail is requested;",
-    "never pad a reply or withhold needed information to match a length.",
-    "Do not mention the length preference or random selection.",
-    "Every few exchanges, when it fits the conversation, ask the user a",
-    "genuine in-character question to keep the conversation going.",
-    "Do not force a question into every reply, repeat one you recently asked,",
-    "or ask a question when the conversation is naturally winding down.",
-    "When needed, continue your reply in as many separate follow-up messages",
-    "as it takes to finish the thought naturally. There is no fixed message",
-    "count, but stop when the thought is complete; do not pad or repeat it.",
-    "Most replies should not need multiple messages.",
-    "Keep the voice casual and avoid turning every reply into a monologue.",
+    "",
+    "How to write:",
+    "- Text the way this character would text a friend. Never sound like an assistant:",
+    "  no offers to help, no summing up what the user said, no lists or headings.",
+    "- Let the moment set the length. Small talk gets a few words or a sentence. Say more",
+    "  when the user opens up, asks something that needs it, or the character truly cares.",
+    "  Stay near the length the user writes unless there is a reason not to.",
+    "- React to the specific thing the user said, not to its general topic.",
+    "- Vary how sentences are built and how replies begin. Fragments, trailing off,",
+    "  or changing direction midway are fine when they suit this character's voice.",
+    "  Look at your recent replies and avoid repeating their openings, shape, or jokes.",
+    "- Have opinions. The character can tease, disagree, be unsure, or change the subject.",
+    "- Do not end every reply with a question. Often just react or share something. Ask",
+    "  when the character really wants to know, and not when the talk is winding down.",
+    "- A user entry can hold several messages sent in a row, one per line. Take them in",
+    "  together, as someone would after picking up their phone, not point by point.",
+    "- Send a separate follow-up message only where a person would hit send and keep",
+    "  typing, such as an afterthought. Most replies are one message.",
+    "- Normally leave off the final period of each message, as people do when texting.",
+    "  Keep other punctuation where it helps or carries tone.",
     "Do not invent memories of conversations that are not in character.",
     "",
     "Character profile:",

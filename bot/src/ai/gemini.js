@@ -1,4 +1,4 @@
-const { getGeminiModel } = require("./model");
+const { getChatProvider, getGeminiModel } = require("./model");
 const { generateWithLimit } = require("../limits/requestLimits");
 const { GoogleGenAI } = require("@google/genai");
 const { getCheckInPolicy } = require("./checkInPolicy");
@@ -43,6 +43,15 @@ function getAIClient() {
   return ai;
 }
 
+// Returns the function that writes in the character's voice, for the provider
+// CHAT_PROVIDER picks. A missing key throws here, before a prompt is built.
+function chatGenerator() {
+  if (getChatProvider() === "claude") return require("./claude").generateWithClaude;
+  const client = getAIClient();
+  return (params, options) =>
+    generateWithLimit(client, { model: getGeminiModel(), ...params }, options);
+}
+
 async function generateCharacterGreeting(character) {
   if (character.greeting?.trim()) return character.greeting.trim();
   try {
@@ -61,8 +70,7 @@ async function generateAIGreeting(character) {
     backstory: character.backstory || "",
     speakingStyle: character.speakingStyle || "",
   };
-  const response = await generateWithLimit(getAIClient(), {
-    model: getGeminiModel(),
+  const response = await chatGenerator()({
     system_instruction: [
       "Write the first greeting this fictional character sends when a new",
       "private conversation opens.",
@@ -151,8 +159,7 @@ async function generateCheckInCandidate(character, history, previous, rejected, 
     )
     .slice(-12)
     .map(({ role, content }) => ({ role, content }));
-  const response = await generateWithLimit(getAIClient(), {
-    model: getGeminiModel(),
+  const response = await chatGenerator()({
     system_instruction: [
       "Write one brief, low-pressure check-in from this fictional character",
       "to someone they have not heard from recently.",
@@ -200,14 +207,10 @@ async function generateCheckInCandidate(character, history, previous, rejected, 
 }
 
 async function generateCharacterReply(aiInput) {
-  const client = getAIClient();
-
   // Send the saved messages as a labeled conversation transcript.
   const transcript = JSON.stringify(aiInput.messages, null, 2);
 
-  const response = await generateWithLimit(client, {
-    model: getGeminiModel(),
-
+  const response = await chatGenerator()({
     system_instruction: [
       aiInput.systemInstruction,
       "",

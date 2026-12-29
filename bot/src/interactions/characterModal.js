@@ -4,6 +4,9 @@ const {
   ButtonStyle,
   StringSelectMenuBuilder,
   MessageFlags,
+  ModalBuilder,
+  TextInputBuilder,
+  TextInputStyle,
 } = require("discord.js");
 const { randomUUID } = require("node:crypto");
 const { saveCharacter, getCharactersByOwner, getCharacterById, updateCharacterAvatar, recordAvatarImagesChecked } = require("../database/characters");
@@ -21,7 +24,7 @@ const {
 const pendingAvatarSelections = new Map();
 const AVATAR_SELECTION_TTL = 15 * 60 * 1000;
 
-async function lookupCharacterAvatars(character, excludedUrls = []) {
+async function lookupCharacterAvatars(character, excludedUrls = [], words = "") {
   const checked = new Set(character.avatarCheckedUrls || []);
   const remember = async urls => {
     const fresh = urls.filter(url => !checked.has(url));
@@ -31,9 +34,39 @@ async function lookupCharacterAvatars(character, excludedUrls = []) {
     character.avatarCheckedUrls = [...checked];
   };
   const excluded = [...new Set([...excludedUrls, ...checked])];
-  const urls = await findCharacterAvatars(character, excluded.length ? excluded : undefined, remember);
+  const urls = await findCharacterAvatars(character, excluded.length ? excluded : undefined, remember, words);
   await remember(urls);
   return urls;
+}
+
+const DESCRIBE_PREFIX = "character:avatar:describe:";
+
+function describePictureButton(characterId, loading = false) {
+  return new ButtonBuilder()
+    .setCustomId(`${DESCRIBE_PREFIX}${characterId}`)
+    .setLabel("Describe the picture")
+    .setStyle(ButtonStyle.Secondary)
+    .setDisabled(loading);
+}
+
+async function handleDescribePictureButton(interaction) {
+  await interaction.showModal(new ModalBuilder()
+    .setCustomId(interaction.customId)
+    .setTitle("Describe the picture you want")
+    .addComponents(new ActionRowBuilder().addComponents(
+      new TextInputBuilder()
+        .setCustomId("words")
+        .setLabel("The character's name is added for you")
+        .setPlaceholder("smiling, school uniform, manga style")
+        .setStyle(TextInputStyle.Short)
+        .setMaxLength(100)
+        .setRequired(true)
+    )));
+}
+
+async function handleDescribePictureModal(interaction) {
+  const id = interaction.customId.slice(DESCRIBE_PREFIX.length);
+  await handleCharacterAvatar(interaction, id, null, interaction.fields.getTextInputValue("words").trim());
 }
 
 function avatarRetryRow(characterId, loading = false) {
@@ -42,7 +75,8 @@ function avatarRetryRow(characterId, loading = false) {
       .setCustomId(`character:avatar:retry:${characterId}`)
       .setLabel(loading ? "Loading images..." : "Retry avatar lookup")
       .setStyle(ButtonStyle.Primary)
-      .setDisabled(loading)
+      .setDisabled(loading),
+    describePictureButton(characterId, loading)
   );
 }
 
@@ -71,12 +105,12 @@ function avatarSelectionControls(selection, token, loading = false) {
     })),
     components: [
       new ActionRowBuilder().addComponents(menu),
-      new ActionRowBuilder().addComponents(moreButton),
+      new ActionRowBuilder().addComponents(moreButton, describePictureButton(selection.characterId, loading)),
     ],
   };
 }
 
-function avatarSelectionMessage(characterId, ownerUserId, avatarUrls, seenAvatarUrls = avatarUrls) {
+function avatarSelectionMessage(characterId, ownerUserId, avatarUrls, seenAvatarUrls = avatarUrls, words = "") {
   const now = Date.now();
   for (const [token, selection] of pendingAvatarSelections) {
     if (selection.expiresAt <= now) pendingAvatarSelections.delete(token);
@@ -88,6 +122,7 @@ function avatarSelectionMessage(characterId, ownerUserId, avatarUrls, seenAvatar
     ownerUserId,
     avatarUrls,
     seenAvatarUrls: [...new Set(seenAvatarUrls)],
+    words,
     expiresAt: now + AVATAR_SELECTION_TTL,
   });
 
@@ -208,13 +243,14 @@ async function handleCharacterAvatarMore(interaction) {
       return;
     }
 
-    const avatarUrls = await lookupCharacterAvatars(character, selection.seenAvatarUrls);
+    const avatarUrls = await lookupCharacterAvatars(character, selection.seenAvatarUrls, selection.words);
     pendingAvatarSelections.delete(token);
     const nextSelection = avatarSelectionMessage(
       selection.characterId,
       interaction.user.id,
       avatarUrls,
-      [...selection.seenAvatarUrls, ...avatarUrls]
+      [...selection.seenAvatarUrls, ...avatarUrls],
+      selection.words
     );
 
     await interaction.editReply({
@@ -245,7 +281,7 @@ async function handleCharacterAvatarMore(interaction) {
   }
 }
 
-async function handleCharacterAvatar(interaction, id, uploadedImage = null) {
+async function handleCharacterAvatar(interaction, id, uploadedImage = null, words = "") {
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   let release;
   try {
@@ -307,8 +343,8 @@ async function handleCharacterAvatar(interaction, id, uploadedImage = null) {
     }
 
     release = reserveAvatarLookup(interaction.user.id);
-    const avatarUrls = await lookupCharacterAvatars(character);
-    const selection = avatarSelectionMessage(id, interaction.user.id, avatarUrls);
+    const avatarUrls = await lookupCharacterAvatars(character, [], words);
+    const selection = avatarSelectionMessage(id, interaction.user.id, avatarUrls, avatarUrls, words);
     await interaction.editReply({
       content: `Choose a new profile picture for ${character.name}. Its current picture will stay until you select one.`,
       ...selection,
@@ -321,7 +357,9 @@ async function handleCharacterAvatar(interaction, id, uploadedImage = null) {
     await interaction.editReply({
       content: error instanceof LimitError
         ? error.message
-        : "I couldn't update the profile picture right now. Please try again later.",
+        : words
+          ? "I couldn't find a good picture for that description. Please try different or fewer words."
+          : "I couldn't update the profile picture right now. Please try again later.",
       allowedMentions: { parse: [] },
     });
   } finally {
@@ -471,4 +509,7 @@ module.exports = {
   handleCharacterAvatarSelect,
   handleCharacterAvatarMore,
   handleCharacterAvatar,
+  handleDescribePictureButton,
+  handleDescribePictureModal,
+  DESCRIBE_PREFIX,
 };

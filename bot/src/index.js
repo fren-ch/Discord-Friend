@@ -16,6 +16,9 @@ const {
   handleCharacterAvatarRetry,
   handleCharacterAvatarSelect,
   handleCharacterModal,
+  handleDescribePictureButton,
+  handleDescribePictureModal,
+  DESCRIBE_PREFIX,
 } = require("./interactions/characterModal");
 const { DELETE_PREFIX, handleCharacterDeleteButton } = require("./interactions/characterDelete");
 const {
@@ -338,6 +341,11 @@ client.on(Events.InteractionCreate, lifecycle.handle(async (interaction) => {
       return;
     }
 
+    if (interaction.isButton() && interaction.customId.startsWith(DESCRIBE_PREFIX)) {
+      await handleDescribePictureButton(interaction);
+      return;
+    }
+
     if (interaction.isButton() && interaction.customId.startsWith(EDIT_PREFIX)) {
       await handleCharacterEditButton(interaction);
       return;
@@ -368,6 +376,11 @@ client.on(Events.InteractionCreate, lifecycle.handle(async (interaction) => {
 
     if (interaction.isChatInputCommand() && interaction.commandName === "menu") {
       await handleMenuCommand(interaction);
+      return;
+    }
+
+    if (interaction.isModalSubmit() && interaction.customId.startsWith(DESCRIBE_PREFIX)) {
+      await handleDescribePictureModal(interaction);
       return;
     }
 

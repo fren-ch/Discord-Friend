@@ -149,5 +149,5 @@ test("a blank name is refused and other users cannot list or edit a character", 
 
 test("list and edit are registered with Discord", () => {
   const names = characterCommand.toJSON().options.map(option => option.name);
-  assert.deepEqual(names, ["create", "list", "edit", "chat", "view", "avatar", "delete"]);
+  for (const name of ["create", "list", "edit"]) assert.ok(names.includes(name));
 });

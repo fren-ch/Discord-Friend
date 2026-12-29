@@ -5,6 +5,7 @@ const { MongoClient, ObjectId } = require("mongodb");
 let mongoClient;
 let charactersCollection;
 let conversationsCollection;
+let userSettingsCollection;
 
 async function connectToDatabase() {
   if (charactersCollection) {
@@ -47,7 +48,11 @@ async function connectToDatabase() {
 
     await conversations.createIndex({ nextCheckInAt: 1 });
 
+    const userSettings = database.collection("userSettings");
+    await userSettings.createIndex({ ownerUserId: 1 }, { unique: true });
+
     charactersCollection = collection;
+    userSettingsCollection = userSettings;
     conversationsCollection = conversations;
 
 
@@ -292,6 +297,9 @@ async function recordCheckInActivity(threadId, ownerUserId, nextCheckInAt) {
         nextCheckInAt,
         checkInStatus: "pending",
         checkInPendingReply: false,
+        checkInUnansweredCount: 0,
+        checkInDecisionCount: 0,
+        checkInPlan: null,
         updatedAt: new Date(),
       },
     }
@@ -340,7 +348,36 @@ async function claimCheckIn(conversationId, now) {
   );
 }
 
-async function recordCheckInDelivery(conversationId, content, messageId) {
+// Release a claimed check-in without sending. A decision that used the model
+// passes decisionCount; waiting for quiet hours to end leaves it unchanged.
+// Matching the attempt leaves the schedule alone if the user has since written.
+async function deferCheckIn(conversationId, attemptedAt, { nextCheckInAt, decisionCount, plan }) {
+  if (!conversationsCollection) {
+    throw new Error("MongoDB has not been connected");
+  }
+  await conversationsCollection.updateOne(
+    {
+      _id: conversationId,
+      checkInStatus: "sending",
+      checkInAttemptedAt: attemptedAt,
+      nextCheckInAt: { $ne: null },
+    },
+    {
+      $set: {
+        checkInStatus: "pending",
+        nextCheckInAt,
+        ...(decisionCount === undefined ? {} : { checkInDecisionCount: decisionCount }),
+        ...(plan === undefined ? {} : { checkInPlan: plan }),
+        updatedAt: new Date(),
+      },
+    }
+  );
+}
+
+// Without a followUpAt the character stays quiet until the user replies.
+async function recordCheckInDelivery(conversationId, content, messageId, {
+  followUpAt = null, unansweredCount = 1, decisionCount = 1,
+} = {}) {
   if (!conversationsCollection) {
     throw new Error("MongoDB has not been connected");
   }
@@ -350,8 +387,11 @@ async function recordCheckInDelivery(conversationId, content, messageId) {
     {
       $set: {
         checkInStatus: "sent",
-        checkInPendingReply: true,
-        nextCheckInAt: null,
+        checkInPendingReply: followUpAt === null,
+        nextCheckInAt: followUpAt,
+        checkInUnansweredCount: unansweredCount,
+        checkInDecisionCount: decisionCount,
+        checkInPlan: null,
         checkInMessageId: messageId,
         updatedAt: now,
       },
@@ -372,7 +412,7 @@ async function recordCheckInDelivery(conversationId, content, messageId) {
   }
 }
 
-async function markCheckInFailure(conversationId, { uncertain, retryAt }) {
+async function markCheckInFailure(conversationId, { uncertain, retryAt, decisionCount }) {
   if (!conversationsCollection) {
     throw new Error("MongoDB has not been connected");
   }
@@ -383,6 +423,7 @@ async function markCheckInFailure(conversationId, { uncertain, retryAt }) {
         checkInStatus: uncertain ? "uncertain" : "failed",
         checkInPendingReply: uncertain,
         nextCheckInAt: retryAt,
+        checkInDecisionCount: decisionCount,
         updatedAt: new Date(),
       },
     }
@@ -477,6 +518,30 @@ async function markGreetingFailure(conversationId, ownerUserId, status) {
 }
 
 
+async function getUserSettings(ownerUserId) {
+  if (!userSettingsCollection) throw new Error("MongoDB has not been connected");
+  return userSettingsCollection.findOne({ ownerUserId });
+}
+
+async function updateUserSettings(ownerUserId, changes) {
+  if (!userSettingsCollection) throw new Error("MongoDB has not been connected");
+  const now = new Date();
+  const settings = await userSettingsCollection.findOneAndUpdate(
+    { ownerUserId },
+    { $set: { ...changes, updatedAt: now }, $setOnInsert: { createdAt: now } },
+    { upsert: true, returnDocument: "after" }
+  );
+  if (changes.checkInsEnabled === false) {
+    // Also cancels a check-in that is being written right now.
+    await conversationsCollection.updateMany(
+      { ownerUserId, nextCheckInAt: { $ne: null } },
+      { $set: { nextCheckInAt: null, checkInPlan: null, updatedAt: now } }
+    );
+  }
+  return settings;
+}
+
+
 let databaseClosing;
 
 function closeDatabase() {
@@ -489,6 +554,7 @@ function closeDatabase() {
       mongoClient = undefined;
       charactersCollection = undefined;
       conversationsCollection = undefined;
+      userSettingsCollection = undefined;
     }
     databaseClosing = undefined;
   });
@@ -498,6 +564,9 @@ function closeDatabase() {
 module.exports = {
   closeDatabase,
   claimCheckIn,
+  deferCheckIn,
+  getUserSettings,
+  updateUserSettings,
   claimGreetingDelivery,
   getDueCheckIns,
   recordGreetingDelivery,

@@ -12,6 +12,7 @@ function setup(answers) {
     module: { exports: {} },
     require(name) {
       if (name === "@google/genai") return { GoogleGenAI: class {} };
+      if (name === "./model") return require("../src/ai/model");
       if (name === "../limits/requestLimits") return {
         async generateWithLimit(client, params) {
           calls.push(params);

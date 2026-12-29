@@ -1,0 +1,5 @@
+# Copy only what the image needs, so a local .env can never end up in it.
+*
+!package.json
+!package-lock.json
+!src

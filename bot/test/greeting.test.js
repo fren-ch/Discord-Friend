@@ -16,6 +16,7 @@ function setup({ answer = "The stars are bright tonight. Got a favorite constell
       if (name === "node:crypto") return { randomInt: max => roll++ % max };
       if (name === "@google/genai") return { GoogleGenAI: class {} };
       if (name === "./checkInPolicy") return { getCheckInPolicy() {} };
+      if (name === "./model") return require("../src/ai/model");
       if (name === "../limits/requestLimits") return {
         async generateWithLimit(client, params, options) {
           calls.push({ params, options });

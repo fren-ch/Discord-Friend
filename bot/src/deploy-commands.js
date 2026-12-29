@@ -91,6 +91,36 @@ const characterCommand = new SlashCommandBuilder()
   )
   .addSubcommand((subcommand) =>
     subcommand
+      .setName("checkins")
+      .setDescription("Choose if and when your characters may message you first")
+      .addBooleanOption((option) =>
+        option
+          .setName("enabled")
+          .setDescription("Let characters message you first")
+      )
+      .addStringOption((option) =>
+        option
+          .setName("timezone")
+          .setDescription("Your time zone, for example Europe/Paris")
+          .setAutocomplete(true)
+      )
+      .addIntegerOption((option) =>
+        option
+          .setName("quiet-start")
+          .setDescription("Hour when quiet time starts, 0 to 23")
+          .setMinValue(0)
+          .setMaxValue(23)
+      )
+      .addIntegerOption((option) =>
+        option
+          .setName("quiet-end")
+          .setDescription("Hour when quiet time ends, 0 to 23")
+          .setMinValue(0)
+          .setMaxValue(23)
+      )
+  )
+  .addSubcommand((subcommand) =>
+    subcommand
       .setName("delete")
       .setDescription("Delete one of your characters")
       .addStringOption((option) =>
@@ -113,15 +143,12 @@ async function deployCommands() {
 // Create a new REST instance and set the bot token 
   const rest = new REST({ version: "10" }).setToken(DISCORD_TOKEN);
 
-  console.log("Registered /character globally.");
-
-
   await rest.put(
     Routes.applicationCommands(DISCORD_CLIENT_ID),
     { body: [characterCommand.toJSON()] }
   );
 
-  console.log("Registered /character in your test server.");
+  console.log("Registered /character globally.");
 }
 
 if (require.main === module) {

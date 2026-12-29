@@ -161,4 +161,13 @@ test("failures count toward the limit and are retried later", async () => {
   assert.equal(bot.state.checkInDecisionCount, 1);
   assert.ok(bot.state.nextCheckInAt > new Date());
   assert.equal(bot.errors[0][1].reason, "Service unavailable");
+  assert.ok(bot.state.nextCheckInAt - Date.now() <= 5 * 60000);
+
+  const createdAt = new Date(Date.now() - 20 * 60000);
+  const later = setup({
+    decide: () => { throw new Error("Service unavailable"); },
+    conversation: { messages: [{ role: "user", content: "hi", createdAt }] },
+  });
+  await later.run();
+  assert.ok(later.state.nextCheckInAt - Date.now() > 55 * 60000);
 });

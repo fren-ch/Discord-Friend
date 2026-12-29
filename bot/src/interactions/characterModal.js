@@ -10,7 +10,7 @@ const { saveCharacter, getCharactersByOwner, getCharacterById, updateCharacterAv
 const { findCharacterAvatars } = require("../ai/characterAvatar");
 const { MAX_IMAGE_BYTES, cropUploadedAvatar, downloadImage } = require("../ai/avatarCrop");
 const { removeStoredAvatar, storeAvatar } = require("../discord/avatarStorage");
-const { voiceButtonRow } = require("./characterEdit");
+const { newCharacterRow } = require("./characterEdit");
 const { generateCharacterGreeting } = require("../ai/gemini");
 const {
   LimitError,
@@ -245,11 +245,10 @@ async function handleCharacterAvatarMore(interaction) {
   }
 }
 
-async function handleCharacterAvatarCommand(interaction) {
+async function handleCharacterAvatar(interaction, id, uploadedImage = null) {
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   let release;
   try {
-    const id = interaction.options.getString("character", true);
     const character = await getCharacterById(id, interaction.user.id);
     if (!character) {
       await interaction.editReply({
@@ -258,7 +257,6 @@ async function handleCharacterAvatarCommand(interaction) {
       return;
     }
 
-    const uploadedImage = interaction.options.getAttachment("image");
     if (uploadedImage) {
       if (!uploadedImage.contentType?.startsWith("image/")) {
         await interaction.editReply("Please upload an image file, such as PNG, JPG, or GIF.");
@@ -302,7 +300,7 @@ async function handleCharacterAvatarCommand(interaction) {
 
     if (character.originalCharacter && !character.avatarUrl) {
       await interaction.editReply({
-        content: `${character.name} is marked as an original character and has no avatar yet. Upload your own image by choosing this character and attaching an image with the image option.`,
+        content: `${character.name} is marked as an original character and has no picture yet. Use "Upload a picture" to add your own.`,
         allowedMentions: { parse: [] },
       });
       return;
@@ -376,7 +374,7 @@ async function handleCharacterAvatarRetry(interaction) {
     if (!(error instanceof LimitError)) console.error("Character avatar retry failed:", error);
     const message = {
       content: error instanceof LimitError ? error.message
-        : "I couldn't find a new avatar. Your character information is still saved. You can retry the lookup, or manually upload a picture using /character avatar with the image option.",
+        : "I couldn't find a new avatar. Your character information is still saved. You can retry the lookup, or upload a picture from the menu.",
       components: [avatarRetryRow(id)],
       allowedMentions: { parse: [] },
     };
@@ -417,15 +415,15 @@ async function saveNewCharacter(interaction, character) {
       : null;
     await interaction.editReply({
       content: character.originalCharacter
-        ? `Created ${character.name} as an original character. I skipped online avatar lookup. You can chat with ${character.name} using /character chat, and upload an avatar later with /character avatar.`
+        ? `Created ${character.name} as an original character. I skipped the online picture search. Press Chat below to start, or upload a picture from the menu.`
         : avatarSelection
-          ? `Created ${character.name}. You can now chat with ${character.name} by using /character chat. Choose an avatar image below, or keep the first option.`
-          : `${character.name} was saved, but I couldn't find a suitable picture. Please upload a picture manually using /character avatar: select your character and attach a picture with the image option. You can still chat with ${character.name} by using /character chat.`,
+          ? `Created ${character.name}. Press Chat below to start. You can also choose a different picture, or keep the first one.`
+          : `${character.name} was saved, but I couldn't find a suitable picture. You can upload one from the menu. Press Chat below to start.`,
       ...(avatarSelection || {}),
       components: [
         ...(avatarSelection?.components
           || (character.originalCharacter ? [] : [avatarRetryRow(saved._id)])),
-        voiceButtonRow(saved._id),
+        newCharacterRow(saved._id),
       ],
       allowedMentions: { parse: [] },
     });
@@ -472,5 +470,5 @@ module.exports = {
   handleCharacterAvatarRetry,
   handleCharacterAvatarSelect,
   handleCharacterAvatarMore,
-  handleCharacterAvatarCommand,
+  handleCharacterAvatar,
 };

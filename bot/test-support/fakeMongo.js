@@ -6,17 +6,27 @@ const same = (a, b) => {
   if (a instanceof Date && b instanceof Date) return a.getTime() === b.getTime();
   return String(a) === String(b);
 };
-const matches = (document, filter) => Object.entries(filter).every(([key, expected]) =>
-  Array.isArray(expected?.$in)
-    ? expected.$in.some((value) => same(document[key], value))
-    : same(document[key], expected));
+const read = (document, key) => key.split(".").reduce((value, part) => value?.[part], document);
+const matches = (document, filter) => Object.entries(filter).every(([key, expected]) => {
+  if (key === "$or") return expected.some((option) => matches(document, option));
+  const value = read(document, key);
+  if (Array.isArray(expected?.$in)) return expected.$in.some((option) => same(value, option));
+  if (expected && Object.hasOwn(expected, "$ne")) return !same(value, expected.$ne);
+  return same(value, expected);
+});
 
 function createCollection() {
   let documents = [];
   const update = (document, changes) => {
-    Object.assign(document, changes.$set);
-    for (const [key, { $each, $slice }] of Object.entries(changes.$push || {})) {
-      document[key] = [...(document[key] || []), ...$each].slice($slice);
+    for (const [key, value] of Object.entries(changes.$set || {})) {
+      const path = key.split(".");
+      const field = path.pop();
+      path.reduce((target, part) => target[part], document)[field] = value;
+    }
+    for (const [key, { $each, $slice, $position }] of Object.entries(changes.$push || {})) {
+      const list = [...(document[key] || [])];
+      list.splice($position ?? list.length, 0, ...$each);
+      document[key] = list.slice($slice);
     }
   };
   const remove = (filter, limit = Infinity) => {
@@ -56,6 +66,13 @@ function createCollection() {
       const found = documents.find((document) => matches(document, filter));
       if (found) update(found, changes);
       return { matchedCount: found ? 1 : 0 };
+    },
+    async findOneAndUpdate(filter, changes, { upsert } = {}) {
+      let found = documents.find((document) => matches(document, filter));
+      if (!found && upsert) documents.push(found = { _id: new mongodb.ObjectId(), ...filter });
+      if (!found) return null;
+      update(found, changes);
+      return { ...found };
     },
     async updateMany(filter, changes) {
       const found = documents.filter((document) => matches(document, filter));

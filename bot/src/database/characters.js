@@ -2,6 +2,9 @@
 
 const { MongoClient, ObjectId } = require("mongodb");
 
+// Stands in for a server ID in conversations held in direct messages.
+const DIRECT_CHAT_GUILD_ID = "dm";
+
 let mongoClient;
 let database;
 let charactersCollection;
@@ -132,6 +135,15 @@ async function updateCharacterAvatar(id, ownerUserId, avatarUrl, avatarEmojiId =
   return result.matchedCount === 1;
 }
 
+// An emoji copy of a picture found by search, for use inside direct messages.
+async function updateCharacterEmoji(characterId, ownerUserId, chatEmoji) {
+  const result = await getCollection().updateOne(
+    { _id: characterId, ownerUserId },
+    { $set: { chatEmoji } }
+  );
+  return result.matchedCount === 1;
+}
+
 async function recordAvatarImagesChecked(id, ownerUserId, urls) {
   if (!ObjectId.isValid(id)) throw new Error("Invalid character ID");
   const result = await getCollection().updateOne(
@@ -148,7 +160,6 @@ async function getConversationsByCharacter(ownerUserId, characterId) {
 
   return conversationsCollection
     .find({ ownerUserId, characterId })
-    .project({ threadId: 1, guildId: 1 })
     .toArray();
 }
 
@@ -184,6 +195,8 @@ async function createConversation({
   ownerUserId,
   characterId,
   greeting,
+  history = [],
+  memoryReadThrough,
   nextCheckInAt,
 }) {
   if (!conversationsCollection) {
@@ -197,10 +210,12 @@ async function createConversation({
     guildId,
     ownerUserId,
     characterId,
-    messages: [],
+    messages: history,
+    ...(memoryReadThrough === undefined ? {} : { memoryReadThrough }),
     greetingDelivery: {
       text: greeting,
-      status: "pending",
+      // A chat that continues an earlier one starts without a greeting.
+      status: greeting ? "pending" : "sent",
       attemptedAt: null,
       messageId: null,
     },
@@ -320,6 +335,22 @@ async function recordCheckInActivity(threadId, ownerUserId, nextCheckInAt) {
   if (result.matchedCount !== 1) {
     throw new Error("Could not update character check-in activity");
   }
+}
+
+// Only the character the user is talking to may write first, so an answer never
+// reaches the wrong one. A chat resumes its schedule when the user writes there.
+async function pauseOtherCheckIns(ownerUserId, threadId, characterId) {
+  if (!conversationsCollection) {
+    throw new Error("MongoDB has not been connected");
+  }
+  await conversationsCollection.updateMany(
+    {
+      ownerUserId,
+      threadId: { $ne: threadId },
+      $or: [{ guildId: DIRECT_CHAT_GUILD_ID }, { characterId }],
+    },
+    { $set: { nextCheckInAt: null, checkInPlan: null, updatedAt: new Date() } }
+  );
 }
 
 async function getDueCheckIns(now, limit = 10) {
@@ -575,6 +606,9 @@ function closeDatabase() {
 }
 
 module.exports = {
+  DIRECT_CHAT_GUILD_ID,
+  pauseOtherCheckIns,
+  updateCharacterEmoji,
   closeDatabase,
   claimCheckIn,
   deferCheckIn,

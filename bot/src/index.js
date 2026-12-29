@@ -1,5 +1,5 @@
 const { createLifecycle } = require("./lifecycle");
-const { openCharacterChat, ChatSetupError } = require("./discord/chatRecovery");
+const { getActiveDirectChat } = require("./discord/directChat");
 const { LimitError, reserveChat } = require("./limits/requestLimits");
 require("dotenv").config();
 
@@ -8,49 +8,35 @@ const {
   GatewayIntentBits,
   Events,
   MessageFlags,
-  EmbedBuilder,
-  ChannelType,
-  WebhookClient,
-  ActionRowBuilder,
-  ButtonBuilder,
-  ButtonStyle,
+  Partials,
 } = require("discord.js");
-
-
-
+const { sendCharacterMessage } = require("./discord/characterMessages");
 const {
-  sendCharacterMessage,
-} = require("./discord/characterWebhooks");
-
-const { buildCharacterModal } = require("./commands/character");
-const {
-  handleCharacterAvatarCommand,
   handleCharacterAvatarMore,
   handleCharacterAvatarRetry,
   handleCharacterAvatarSelect,
   handleCharacterModal,
 } = require("./interactions/characterModal");
+const { DELETE_PREFIX, handleCharacterDeleteButton } = require("./interactions/characterDelete");
 const {
   EDIT_PREFIX,
   handleCharacterEditButton,
-  handleCharacterEditCommand,
   handleCharacterEditModal,
-  handleCharacterListCommand,
 } = require("./interactions/characterEdit");
-const { removeStoredAvatar } = require("./discord/avatarStorage");
+const { handleCheckInButton, handleCheckInModal } = require("./interactions/checkInSettings");
+const { handleMemoryComponent } = require("./interactions/memories");
 const {
-  handleMemoriesCommand,
-  handleMemoryComponent,
-} = require("./interactions/memories");
-const {
-  handleCheckInSettingsCommand,
-  respondWithTimeZones,
-} = require("./interactions/checkInSettings");
+  MENU_PREFIX,
+  handleMenuCommand,
+  handleMenuComponent,
+  handleMenuModal,
+  homeView,
+} = require("./interactions/menu");
+const { ensureCharacterEmoji } = require("./discord/avatarStorage");
 const { recallMemories, updateMemories } = require("./memory/longTermMemory");
 const { buildCharacterInput } = require("./ai/characterInput");
 const { generateCharacterReply } = require("./ai/gemini");
 const { checkChatSettings, getChatModel } = require("./ai/model");
-const { DEFAULT_AVATAR_URL } = require("./ai/characterAvatar");
 const { createMessageInbox } = require("./discord/messageInbox");
 const {
   getPauseBetweenMessages,
@@ -63,12 +49,7 @@ const { getNextCheckInAt, startCheckInScheduler } = require("./discord/checkIns"
 const {
   connectToDatabase,
   closeDatabase,
-  getCharactersByOwner,
   getCharacterById,
-  getConversationsByCharacter,
-  deleteCharacterAndConversations,
-  createConversation,
-  getConversationByCharacter,
   getConversationByThread,
   getUserSettings,
   recordCheckInActivity,
@@ -81,8 +62,12 @@ const client = new Client({
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMessages,
     GatewayIntentBits.GuildMessageTyping,
+    GatewayIntentBits.DirectMessages,
+    GatewayIntentBits.DirectMessageTyping,
     GatewayIntentBits.MessageContent,
   ],
+  // Direct message channels are not known to the bot until it loads them.
+  partials: [Partials.Channel],
 });
 
 const lifecycle = createLifecycle({ client, closeDatabase });
@@ -97,8 +82,7 @@ client.once(Events.ClientReady, (readyClient) => {
 
 
 
-// Each thread processes one message at a time.
-const openingConversations = new Set();
+// Each channel processes one message at a time.
 const conversationQueues = new Map();
 const inbox = createMessageInbox({ isStopping: () => lifecycle.stopping });
 
@@ -134,52 +118,41 @@ client.on(Events.MessageCreate, lifecycle.handle(async (message) => {
     return;
   }
 
-  if (message.inGuild() && message.content.trim().toLowerCase() === "!help") {
-    const helpEmbed = new EmbedBuilder()
-      .setTitle("Character Bot Help")
-      .setDescription("Manage your characters with these slash commands:")
-      .addFields(
-        { name: "/character create", value: "Create and save a character." },
-        { name: "/character list", value: "List your saved characters." },
-        { name: "/character edit", value: "Change a character's profile, speaking style, or greeting." },
-        { name: "/character chat", value: "Start or continue a chat with one of your characters." },
-        { name: "/character view", value: "View a saved character's details." },
-        { name: "/character avatar", value: "Change a saved character's profile picture." },
-        { name: "/character checkins", value: "Choose if and when characters may message you first." },
-        { name: "/character memories", value: "See or delete what a character remembers about you." },
-        { name: "/character delete", value: "Delete a character, its memories, and its saved chat history." }
-      )
-      .setFooter({ text: "Use these commands in a server text channel." });
-
+  const text = message.content.trim();
+  const direct = message.channel.isDMBased();
+  if (["!help", "!menu"].includes(text.toLowerCase())) {
     await message.reply({
-      embeds: [helpEmbed],
+      ...(direct
+        ? await homeView(message.author.id)
+        : { content: "Use `/menu` to create characters and chat with them in your direct messages." }),
       allowedMentions: { parse: [] },
     });
     return;
   }
 
-  if (
-    !message.inGuild() ||
-    !message.channel.isThread() ||
-    !message.content.trim()
-  ) {
-    return;
-  }
+  if (!text || (!direct && !message.channel.isThread())) return;
 
-  const threadId = message.channel.id;
+  const channelId = message.channel.id;
   const receivedAt = performance.now();
 
   let releaseChat;
   let joined = false;
+  let threadId;
   try {
     // Check ownership before reserving a slot; reload history in the queue.
-    const ownedConversation = await getConversationByThread(threadId, message.author.id);
-    if (!ownedConversation) return;
+    const ownedConversation = direct
+      ? await getActiveDirectChat(message.author.id)
+      : await getConversationByThread(channelId, message.author.id);
+    if (!ownedConversation) {
+      if (direct) await message.channel.send(await homeView(message.author.id));
+      return;
+    }
+    threadId = ownedConversation.threadId;
     // A message sent before the character starts answering joins the same reply.
-    joined = inbox.join(threadId, message);
+    joined = inbox.join(channelId, message);
     if (!joined) {
       releaseChat = reserveChat(message.author.id);
-      inbox.open(threadId, message);
+      inbox.open(channelId, message);
     }
     const checkInCharacter = await getCharacterById(
       ownedConversation.characterId.toString(), message.author.id
@@ -198,7 +171,7 @@ client.on(Events.MessageCreate, lifecycle.handle(async (message) => {
       return;
     }
     if (releaseChat) {
-      inbox.discard(threadId);
+      inbox.discard(channelId);
       releaseChat();
     }
     if (!(error instanceof LimitError)) {
@@ -215,7 +188,7 @@ client.on(Events.MessageCreate, lifecycle.handle(async (message) => {
   if (joined) return;
 
   const previousTask =
-    conversationQueues.get(threadId) || Promise.resolve();
+    conversationQueues.get(channelId) || Promise.resolve();
 
   const task = previousTask.catch(() => {}).then(async () => {
     let exchangeSaved = false;
@@ -229,7 +202,7 @@ client.on(Events.MessageCreate, lifecycle.handle(async (message) => {
     };
 
     try {
-      const userMessage = await inbox.collect(threadId);
+      const userMessage = await inbox.collect(channelId);
       finishStage("loadConversation");
 
       // Load history after earlier messages have finished.
@@ -243,7 +216,7 @@ client.on(Events.MessageCreate, lifecycle.handle(async (message) => {
         return;
       }
 
-      const character = await getCharacterById(
+      let character = await getCharacterById(
         conversation.characterId.toString(),
         message.author.id
       );
@@ -252,6 +225,8 @@ client.on(Events.MessageCreate, lifecycle.handle(async (message) => {
       if (!character) {
         return;
       }
+      // The picture may have changed since the chat was opened.
+      if (direct) character = await ensureCharacterEmoji(client, character);
 
       const aiInput = buildCharacterInput(
         character,
@@ -290,11 +265,7 @@ client.on(Events.MessageCreate, lifecycle.handle(async (message) => {
         }
         await message.channel.sendTyping();
         await wait(typingDelay);
-        await sendCharacterMessage(message.channel, {
-          username: character.name,
-          avatarURL: character.avatarUrl || DEFAULT_AVATAR_URL,
-          content,
-        });
+        await sendCharacterMessage(message.channel, character, content, { showName: index === 0 });
       }
       finishStage("complete");
       console.log("Character reply timing:", {
@@ -322,14 +293,14 @@ client.on(Events.MessageCreate, lifecycle.handle(async (message) => {
     }
   });
 
-  conversationQueues.set(threadId, task);
+  conversationQueues.set(channelId, task);
 
   try {
     await task;
   } finally {
     releaseChat();
-    if (conversationQueues.get(threadId) === task) {
-      conversationQueues.delete(threadId);
+    if (conversationQueues.get(channelId) === task) {
+      conversationQueues.delete(channelId);
     }
   }
 }));
@@ -380,277 +351,34 @@ client.on(Events.InteractionCreate, lifecycle.handle(async (interaction) => {
       return;
     }
 
-    if (
-      interaction.isButton() &&
-      interaction.customId.startsWith("character:delete:")
-    ) {
-      const [, , action, ownerUserId, characterId] =
-        interaction.customId.split(":");
-
-      if (interaction.user.id !== ownerUserId) {
-        await interaction.reply({
-          content: "Only the user who started this deletion can confirm it.",
-          flags: MessageFlags.Ephemeral,
-        });
-        return;
-      }
-
-      if (action === "cancel") {
-        await interaction.update({
-          content: "Character deletion canceled.",
-          components: [],
-        });
-        return;
-      }
-
-      if (action !== "confirm") {
-        return;
-      }
-
-      await interaction.deferUpdate();
-
-      try {
-        const character = await getCharacterById(characterId, ownerUserId);
-        if (!character) {
-          await interaction.editReply({
-            content: "This character is no longer available to delete.",
-            components: [],
-          });
-          return;
-        }
-
-        const conversations = await getConversationsByCharacter(
-          ownerUserId,
-          character._id
-        );
-
-        for (const conversation of conversations) {
-          try {
-            const guild = await client.guilds.fetch(conversation.guildId);
-            const thread = await guild.channels.fetch(conversation.threadId);
-            if (thread) {
-              await thread.delete("Character deleted by its owner");
-            }
-          } catch (error) {
-            if (error.code !== 10003) {
-              throw error;
-            }
-          }
-        }
-
-        const deleted = await deleteCharacterAndConversations(
-          characterId,
-          ownerUserId
-        );
-        if (deleted) await removeStoredAvatar(client, character.avatarEmojiId);
-
-        await interaction.editReply({
-          content: deleted
-            ? `Deleted **${character.name}**, its memories, its saved conversation history, and its chat threads.`
-            : "This character was already deleted or is no longer available.",
-          components: [],
-        });
-      } catch (error) {
-        console.error("Character deletion failed:", error);
-        await interaction.editReply({
-          content:
-            "Character deletion could not be completed. Some chat threads may already have been deleted; check your saved characters before retrying.",
-          components: [],
-        });
-      }
+    if (interaction.isButton() && interaction.customId.startsWith(DELETE_PREFIX)) {
+      await handleCharacterDeleteButton(interaction);
       return;
     }
 
-    if (
-      interaction.isAutocomplete() &&
-      interaction.commandName === "character" &&
-      interaction.options.getSubcommand() === "checkins"
-    ) {
-      await respondWithTimeZones(interaction);
+    if (interaction.isButton() && interaction.customId.startsWith("checkins:")) {
+      await handleCheckInButton(interaction);
       return;
     }
 
-    // Let users select their own characters by name for chat and deletion.
-    if (
-      interaction.isAutocomplete() &&
-      interaction.commandName === "character" &&
-      (
-        ["avatar", "chat", "delete", "edit", "memories", "view"].includes(interaction.options.getSubcommand())
-      )
-    ) {
-      const search = interaction.options.getFocused().toLowerCase();
-      const characters = await getCharactersByOwner(interaction.user.id);
-
-      const choices = characters
-        .filter((character) =>
-          character.name.toLowerCase().includes(search)
-        )
-        .slice(0, 25)
-        .map((character) => ({
-          name: `${character.name} (${character._id.toString().slice(-6)})`,
-          value: character._id.toString(),
-        }));
-
-      await interaction.respond(choices);
+    if (interaction.isMessageComponent() && interaction.customId.startsWith(MENU_PREFIX)) {
+      await handleMenuComponent(interaction);
       return;
     }
 
+    if (interaction.isChatInputCommand() && interaction.commandName === "menu") {
+      await handleMenuCommand(interaction);
+      return;
+    }
 
-    if (
-      interaction.isChatInputCommand() &&
-      interaction.commandName === "character"
-    ) {
-      const subcommand = interaction.options.getSubcommand();
+    if (interaction.isModalSubmit() && interaction.customId.startsWith(MENU_PREFIX)) {
+      await handleMenuModal(interaction);
+      return;
+    }
 
-
-      // Handle the /character subcommands
-      if (subcommand === "chat") {
-        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-        if (!interaction.inGuild() || interaction.channel?.type !== ChannelType.GuildText) {
-          await interaction.editReply("Use this command in a regular server text channel.");
-          return;
-        }
-
-        const characterId = interaction.options.getString("character", true);
-        const openingKey = `${interaction.guildId}:${interaction.user.id}:${characterId}`;
-        if (openingConversations.has(openingKey)) {
-          await interaction.editReply("I'm already opening this character's chat. Please wait.");
-          return;
-        }
-        openingConversations.add(openingKey);
-        try {
-          const character = await getCharacterById(characterId, interaction.user.id);
-          if (!character) {
-            await interaction.editReply("Please select one of your saved characters.");
-            return;
-          }
-          const { thread, resumed, warning, tip } = await openCharacterChat(interaction, character);
-          await interaction.editReply({
-            content: `${resumed ? "Continue your chat" : "Your chat is ready"} with ${character.name}: <#${thread.id}>` +
-              (warning ? `\n${warning}` : "") + (tip ? `\n${tip}` : ""),
-            allowedMentions: { parse: [] },
-          });
-        } catch (error) {
-          if (!(error instanceof ChatSetupError)) console.error("Chat setup failed:", error);
-          await interaction.editReply({
-            content: error instanceof ChatSetupError
-              ? error.message
-              : "I couldn't finish opening your chat. Check the bot logs and channel permissions.",
-            allowedMentions: { parse: [] },
-          }).catch(console.error);
-        } finally {
-          openingConversations.delete(openingKey);
-        }
-        return;
-      }
-
-      if (subcommand === "create") {
-        await interaction.showModal(buildCharacterModal());
-        return;
-      }
-
-      if (subcommand === "list") {
-        await handleCharacterListCommand(interaction);
-        return;
-      }
-
-      if (subcommand === "edit") {
-        await handleCharacterEditCommand(interaction);
-        return;
-      }
-
-      if (subcommand === "memories") {
-        await handleMemoriesCommand(interaction);
-        return;
-      }
-
-      if (subcommand === "checkins") {
-        await handleCheckInSettingsCommand(interaction);
-        return;
-      }
-
-      if (subcommand === "avatar") {
-        await handleCharacterAvatarCommand(interaction);
-        return;
-      }
-
-      if (subcommand === "delete") {
-        await interaction.deferReply({
-          flags: MessageFlags.Ephemeral,
-        });
-
-        const characterId = interaction.options.getString("character", true);
-        const character = await getCharacterById(
-          characterId,
-          interaction.user.id
-        );
-        if (!character) {
-          await interaction.editReply({
-            content: "I could not find that profile in your saved characters.",
-          });
-          return;
-        }
-
-        const row = new ActionRowBuilder().addComponents(
-          new ButtonBuilder()
-            .setCustomId(
-              `character:delete:confirm:${interaction.user.id}:${character._id}`
-            )
-            .setLabel("Delete character")
-            .setStyle(ButtonStyle.Danger),
-          new ButtonBuilder()
-            .setCustomId(
-              `character:delete:cancel:${interaction.user.id}:${character._id}`
-            )
-            .setLabel("Cancel")
-            .setStyle(ButtonStyle.Secondary)
-        );
-
-        await interaction.editReply({
-          content:
-            `Are you sure you want to permanently delete **${character.name}**? ` +
-            "This also deletes its memories, saved conversation history, and chat threads.",
-          components: [row],
-          allowedMentions: { parse: [] },
-        });
-        return;
-      }
-
-      if (subcommand === "view") {
-        await interaction.deferReply({
-          flags: MessageFlags.Ephemeral,
-        });
-
-        const id = interaction.options.getString("character", true);
-        const character = await getCharacterById(id, interaction.user.id);
-
-        if (!character) {
-          await interaction.editReply({
-            content: "I could not find that profile in your saved characters.",
-          });
-          return;
-        }
-
-        const embed = new EmbedBuilder()
-          .setTitle(character.name)
-          .setThumbnail(character.avatarUrl || DEFAULT_AVATAR_URL)
-          .addFields(
-            { name: "Franchise / source", value: character.franchise || "(not set)" },
-            { name: "Personality", value: character.personality || "(not set)" },
-            { name: "Backstory", value: character.backstory || "(not set)" },
-            {
-              name: "Speaking style",
-              value: character.speakingStyle || "(not set)",
-            },
-            { name: "Greeting", value: character.greeting || "(not set)" }
-          );
-
-        await interaction.editReply({
-          embeds: [embed],
-          allowedMentions: { parse: [] },
-        });
-        return;
-      }
+    if (interaction.isModalSubmit() && interaction.customId === "checkins:save") {
+      await handleCheckInModal(interaction);
+      return;
     }
 
     if (interaction.isModalSubmit() && interaction.customId === "character:create") {

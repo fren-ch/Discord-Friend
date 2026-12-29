@@ -84,12 +84,9 @@ function clearConfirmation(character) {
   };
 }
 
-async function handleMemoriesCommand(interaction) {
+async function handleMemories(interaction, id) {
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-  const character = await getCharacterById(
-    interaction.options.getString("character", true),
-    interaction.user.id
-  );
+  const character = await getCharacterById(id, interaction.user.id);
   if (!character) {
     await interaction.editReply({ content: "I could not find that profile in your saved characters." });
     return;
@@ -131,4 +128,4 @@ async function handleMemoryComponent(interaction) {
   ));
 }
 
-module.exports = { handleMemoriesCommand, handleMemoryComponent };
+module.exports = { handleMemories, handleMemoryComponent };

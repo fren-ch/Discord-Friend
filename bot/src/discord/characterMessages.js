@@ -2,7 +2,10 @@ const {
   ChannelType,
   PermissionFlagsBits,
   WebhookType,
+  escapeMarkdown,
 } = require("discord.js");
+const { DEFAULT_AVATAR_URL } = require("../ai/characterAvatar");
+const { getCharacterEmoji } = require("./avatarStorage");
 
 // Prevent simultaneous requests from creating duplicate webhooks.
 const pendingWebhooks = new Map();
@@ -59,16 +62,35 @@ async function getCharacterWebhook(channel) {
   }
 }
 
-async function sendCharacterMessage(thread, options) {
-  const parent = await thread.guild.channels.fetch(thread.parentId);
+// Shows the character's stored picture inside a message, or nothing without one.
+function emojiTag(character) {
+  const { id, animated } = getCharacterEmoji(character) || {};
+  return id ? `<${animated ? "a" : ""}:avatar:${id}> ` : "";
+}
+
+// Sends one message as a character. Servers show its name and picture as the
+// sender. Direct messages always come from the bot, so the text names it instead.
+async function sendCharacterMessage(channel, character, content, { showName = true } = {}) {
+  if (channel.isDMBased()) {
+    return channel.send({
+      content: showName
+        ? `${emojiTag(character)}**${escapeMarkdown(character.name)}**\n${content}`
+        : content,
+      allowedMentions: { parse: [] },
+    });
+  }
+
+  const parent = await channel.guild.channels.fetch(channel.parentId);
 
   if (!parent) {
     throw new Error("The chat's parent channel is unavailable.");
   }
 
   const payload = {
-    ...options,
-    threadId: thread.id,
+    username: character.name,
+    avatarURL: character.avatarUrl || DEFAULT_AVATAR_URL,
+    content,
+    threadId: channel.id,
     allowedMentions: { parse: [] },
   };
 

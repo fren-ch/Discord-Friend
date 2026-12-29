@@ -626,20 +626,20 @@ This section describes what is implemented in the repository today. The architec
 
 ### Character Profiles
 
-The bot registers a global `/character` command with these subcommands:
+The bot registers one global command, `/menu`. It works in servers, where only the user sees it, and in the bot's direct messages. Everything else is done with buttons:
 
-- `/character create` opens a form for a character's name, optional franchise/source, personality, and backstory, plus a checkbox for original characters that skips the avatar search. The name is the only required field. Once the character is saved, a button opens a second form for its optional speaking style and greeting. Supplying the franchise/source helps Gemini identify the right character and find a matching avatar.
-- `/character list` privately lists the user's saved profiles, including their IDs. Each user can save up to 10 profiles.
-- `/character view` privately displays one of the user's saved profiles.
-- `/character edit` lets you choose an owned profile and change either its profile fields or its speaking style and greeting. The forms open with the saved values filled in.
-- `/character avatar` lets you upload an image (up to 10 MB) or search for and choose a new profile picture for one of your saved characters.
-- `/character memories` privately shows what a character remembers about you, and lets you delete chosen facts or all of them.
-- `/character delete` lets you choose an owned profile by name, then asks for confirmation before deleting it, its memories, its saved conversation history, and its Discord chat threads.
-- `!help` posts a quick guide to the character commands in a server channel.
+- **Choose a character** shows one of the user's saved profiles, with buttons for everything below. Each user can save up to 10 profiles.
+- **New character** opens a form for a character's name, optional franchise/source, personality, and backstory, plus a checkbox for original characters that skips the avatar search. The name is the only required field. Once the character is saved, a button opens a second form for its optional speaking style and greeting. Supplying the franchise/source helps Gemini identify the right character and find a matching avatar.
+- **Chat** makes this the character that answers in the user's direct messages.
+- **Edit** changes the profile fields, or the speaking style and greeting. The forms open with the saved values filled in.
+- **Find a picture** searches for profile pictures to choose from. **Upload a picture** takes an image of up to 10 MB.
+- **Memories** shows what a character remembers about the user, and lets them delete chosen facts or all of them.
+- **Delete** asks for confirmation before deleting a character, its memories, its saved conversation history, and any chat threads it has in servers.
+- **Messages from characters** controls whether characters write first, with a time zone and quiet hours.
 
 Character creation searches for and verifies up to 10 avatar images. If a `pfp` search finds no suitable image, it broadens the query to character portraits, artwork, and (for game characters) screenshots and gameplay images. The first verified result is used by default; an ephemeral image picker lets the user preview and choose another result, or request 10 different images. Follow-up searches request 50 results with SafeSearch disabled, sample across those results, and allow any image category when the character is identifiable; previously shown image URLs are excluded. Follow-up searches do not use the character-creation cooldown, although simultaneous lookups for the same user are still prevented. If lookup fails, the character is still saved and the avatar lookup can be retried. Each saved MongoDB document includes `ownerUserId`, the form fields, `avatarUrl`, `createdAt`, and `updatedAt`. MongoDB adds the document `_id`. Profiles are filtered by the invoking Discord user's ID for list and view operations.
 
-Uploaded avatars are resized to 128×128 and stored as emojis owned by the bot's Discord application, because links to Discord attachments expire. The bot removes the stored image when the avatar is replaced or the character is deleted. Discord allows 2,000 application emojis per bot. Avatars uploaded before this change were saved as expiring links and need to be uploaded again.
+Uploaded avatars, and copies of searched ones for use in direct messages, are resized to 128×128 and stored as emojis owned by the bot's Discord application, because links to Discord attachments expire. The bot removes the stored image when the avatar is replaced or the character is deleted. Discord allows 2,000 application emojis per bot. Avatars uploaded before this change were saved as expiring links and need to be uploaded again.
 
 The database defaults to `discord_friend`. Character profiles are stored in `characters`; conversations and message history are stored in `conversations`. The bot creates the indexes it needs during startup.
 
@@ -659,7 +659,7 @@ facts about the user. This adds one Gemini request each time. Facts are stored
 in the `memories` collection, up to 100 per character, and up to 40 relevant
 ones are included when generating a reply. Each character has its own memories
 and never sees another character's. Users can see and delete them with
-`/character memories`. A deleted fact is not learned again from messages already
+**Memories** in the menu. A deleted fact is not learned again from messages already
 sent, although the character can still see the most recent 20 messages.
 
 Characters can message users first by default. Each user's on/off choice, time
@@ -712,8 +712,7 @@ Register the global slash command with `npm run deploy:commands` when first
 setting up the bot or whenever its command definition changes. Then `npm start`
 connects to MongoDB and logs the bot in; it does not register commands.
 Leave the process running while testing. Press **Ctrl+C** to stop it. Try
-`/character create`, then `/character list`, `/character view`,
-`/character edit`, and `/character delete` in a server where the bot is installed.
+`/menu` in a server where the bot is installed, or message the bot directly.
 
 ### Inspecting Data in VS Code
 
@@ -768,7 +767,6 @@ Give the bot these permissions:
 - Send Messages
 - Send Messages in Threads
 - Read Message History
-- Create Private Threads
 - Manage Webhooks
 - Embed Links
 
@@ -864,28 +862,30 @@ commands does not automatically install the bot into a server.
 
 ### 5. Create a Character and Chat
 
-In a regular server text channel:
+1. Run `/menu` in a server with the bot, or send the bot a direct message.
+2. Press **New character** and enter the name and any optional details. After it saves, press **Set speaking style and greeting** if you want to add those.
+3. Press **Chat**. The character is now waiting in your direct messages with the bot.
+4. Write to them there. Press **Menu**, or run `/menu`, to switch characters.
 
-1. Run `/character create`.
-2. Enter the name and any optional character details. After it saves, click **Set speaking style and greeting** if you want to add those.
-3. Run `/character chat` and select the saved character.
-4. Open the private thread created by the bot.
-5. Send a message inside that thread.
+All of a user's characters share one direct message channel, and the last one
+opened answers. Each keeps its own conversation. In direct messages a bot has a
+single name and picture, so each reply starts with the character's picture and
+name instead. If a character already has a chat in a server thread, its history
+continues in direct messages. Old threads still work, using a webhook that shows
+the character's name and avatar as the sender.
 
-The bot creates or reuses its webhook in the parent text channel.
-Character greetings and replies use the character's saved name and avatar. If
-you don't set a greeting, the bot generates a short one from the character's
-profile. You can replace it with `/character edit`, or clear it to have a new
-one generated when the next new chat opens. A greeting you enter yourself is
-used as-is.
+If you don't set a greeting, the bot generates a short one from the character's
+profile when it is created. You can replace it with **Edit**. A greeting you
+enter yourself is used as-is.
 
-Characters can also message first in their existing private thread. After the
+Characters can also message first. In direct messages, only the character you are
+talking to does. After the
 user goes quiet for 3 to 8 minutes (less for clingy characters), the character
 usually keeps the chat going. Later, it looks at the recent conversation, its own
 personality, and the user's local time, then either writes, picks a later
 moment (for example, after an exam the user mentioned), or stays silent.
 
-- **Settings:** `/character checkins` turns this on or off for all of a user's
+- **Settings:** **Messages from characters** in the menu turns this on or off for all of a user's
   characters and sets a time zone and quiet hours (22:00 to 08:00 by default).
   Quiet hours do not stop a character from continuing a chat that just paused.
   Without a time zone, characters only write near times of day when the user has
@@ -896,8 +896,7 @@ moment (for example, after an exam the user mentioned), or stays silent.
   retry if a draft repeats an earlier message). Quiet hours use none. The limits
   are in `bot/src/ai/checkInPolicy.js`.
 - **For the bot owner:** Set `CHECK_INS_ENABLED` to `false` in
-  `bot/src/discord/checkIns.js` to turn this off for everyone. Run
-  `npm run deploy:commands` once to register `/character checkins`.
+  `bot/src/discord/checkIns.js` to turn this off for everyone.
 
 Existing conversations receive a schedule after the user next sends a message.
 
@@ -905,12 +904,13 @@ No manual webhook setup is required from server owners.
 
 ### Troubleshooting
 
-- **No `/character` command:** Confirm the application is installed with the
+- **No `/menu` command:** Confirm the application is installed with the
   correct scopes, global registration succeeded, and channel command permissions
   allow access. Refresh Discord if necessary.
 - **Bot is offline:** Check the hosting logs and confirm the process is running.
-- **Thread creation fails:** Check Create Private Threads and channel access.
-- **Webhook creation fails:** Check Manage Webhooks in the parent channel.
+- **No direct message arrives:** The user must allow direct messages from the
+  server they share with the bot, in that server's privacy settings.
+- **Replies fail in an old thread:** Check Manage Webhooks in the parent channel.
 - **Ordinary messages receive no response:** Check Message Content Intent,
   thread membership, and the runtime logs.
 - **Character creation reports an avatar lookup failure:** Check the

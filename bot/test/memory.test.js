@@ -23,7 +23,7 @@ const { recallMemories, updateMemories } = require("../src/memory/longTermMemory
 const { buildCharacterInput } = require("../src/ai/characterInput");
 const { generateCharacterReply } = require("../src/ai/gemini");
 const { getMemoryBatch, selectRelevantMemories } = require("../src/ai/memorySelection");
-const { handleMemoriesCommand, handleMemoryComponent } = require("../src/interactions/memories");
+const { handleMemories, handleMemoryComponent } = require("../src/interactions/memories");
 
 const OWNER = "user-1";
 let clock = Date.now() - 86400000;
@@ -267,8 +267,8 @@ test("users can page through, delete, and clear memories", async () => {
   await new Promise((resolve) => setTimeout(resolve, 5));
   await learn(chat, "The user has a dog.");
 
-  const command = fakeInteraction({ options: { getString: () => id } });
-  await handleMemoriesCommand(command);
+  const command = fakeInteraction({});
+  await handleMemories(command, id);
   const [menu] = command.edits[0].components[0].components;
   assert.equal(menu.options.length, 10);
   assert.match(command.edits[0].embeds[0].description, /\\\*thing\\\*/);
@@ -303,8 +303,8 @@ test("users can page through, delete, and clear memories", async () => {
 test("a full page of the longest memories fits Discord's limits", async () => {
   const chat = await startChat();
   await learn(chat, ...Array.from({ length: 10 }, (_, i) => `${i}${"*".repeat(199)}`));
-  const command = fakeInteraction({ options: { getString: () => String(chat.character._id) } });
-  await handleMemoriesCommand(command);
+  const command = fakeInteraction({});
+  await handleMemories(command, String(chat.character._id));
   assert.ok(command.edits[0].embeds[0].description.length <= 4096);
   assert.ok(ObjectId.isValid(command.edits[0].components[0].components[0].options[0].value));
 });

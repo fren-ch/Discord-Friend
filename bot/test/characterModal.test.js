@@ -65,7 +65,7 @@ function setup({
           return document;
         },
       };
-      if (name === "./characterEdit") return { voiceButtonRow: id => ({ voiceButtonFor: id }) };
+      if (name === "./characterEdit") return { newCharacterRow: id => ({ voiceButtonFor: id }) };
       if (name === "../discord/avatarStorage") return {
         async storeAvatar(client, image) {
           if (storeError) throw storeError;
@@ -140,19 +140,6 @@ function interaction(backstory = "") {
   };
 }
 
-function avatarCommandInteraction(characterId) {
-  const command = interaction();
-  command.options = {
-    getAttachment: () => null,
-    getString: (name, required) => {
-      assert.equal(name, "character");
-      assert.equal(required, true);
-      return characterId;
-    },
-  };
-  return command;
-}
-
 const upload = { contentType: "image/png", size: 1000, url: "https://cdn.discordapp.com/attachments/original.png?ex=1" };
 
 test("uploaded avatar saves a stored copy instead of the expiring attachment link", async () => {
@@ -160,9 +147,8 @@ test("uploaded avatar saves a stored copy instead of the expiring attachment lin
     const bot = setup({ croppedAvatar });
     await bot.handleCharacterModal(interaction());
     bot.saved[0].avatarEmojiId = "old";
-    const command = avatarCommandInteraction("saved-character");
-    command.options.getAttachment = () => upload;
-    await bot.handleCharacterAvatarCommand(command);
+    const command = interaction();
+    await bot.handleCharacterAvatar(command, "saved-character", upload);
     assert.deepEqual(bot.stored, [croppedAvatar || "original-pixels"]);
     assert.equal(bot.updated[0].avatarUrl, "https://cdn.discordapp.com/emojis/new.png");
     assert.equal(bot.updated[0].avatarEmojiId, "new");
@@ -175,9 +161,8 @@ test("uploaded avatar saves a stored copy instead of the expiring attachment lin
 test("failed avatar storage does not overwrite the saved avatar", async () => {
   const bot = setup({ storeError: new Error("Upload failed") });
   await bot.handleCharacterModal(interaction());
-  const command = avatarCommandInteraction("saved-character");
-  command.options.getAttachment = () => upload;
-  await bot.handleCharacterAvatarCommand(command);
+  const command = interaction();
+  await bot.handleCharacterAvatar(command, "saved-character", upload);
   assert.equal(bot.updated.length, 0);
   assert.equal(bot.removed.length, 0);
   assert.match(command.replies[0].content, /couldn't update/);
@@ -187,9 +172,8 @@ test("failed avatar storage does not overwrite the saved avatar", async () => {
 test("a stored avatar is removed when its character is already gone", async () => {
   const bot = setup({ updateResult: false });
   await bot.handleCharacterModal(interaction());
-  const command = avatarCommandInteraction("saved-character");
-  command.options.getAttachment = () => upload;
-  await bot.handleCharacterAvatarCommand(command);
+  const command = interaction();
+  await bot.handleCharacterAvatar(command, "saved-character", upload);
   assert.deepEqual(bot.removed, ["new"]);
   assert.match(command.replies[0], /could not find/);
 });
@@ -197,9 +181,8 @@ test("a stored avatar is removed when its character is already gone", async () =
 test("uploads over the size limit are refused with the reason", async () => {
   const bot = setup();
   await bot.handleCharacterModal(interaction());
-  const command = avatarCommandInteraction("saved-character");
-  command.options.getAttachment = () => ({ ...upload, size: 11 * 1024 * 1024 });
-  await bot.handleCharacterAvatarCommand(command);
+  const command = interaction();
+  await bot.handleCharacterAvatar(command, "saved-character", { ...upload, size: 11 * 1024 * 1024 });
   assert.match(command.replies[0], /smaller than 10 MB/);
   assert.equal(bot.stored.length, 0);
 });
@@ -212,7 +195,7 @@ test("blank and whitespace-only backstories save without a second prompt", async
     assert.equal(bot.saved.length, 1);
     assert.equal(bot.saved[0].avatarUrl, "https://example.com/avatar.png");
     assert.equal(bot.saved[0].greeting, "Hi, I'm Test!");
-    assert.match(form.replies[0].content, /Created Test.*Choose an avatar image below/);
+    assert.match(form.replies[0].content, /Created Test.*choose a different picture/);
     assert.equal(form.replies[0].components.length, 3);
     assert.equal(form.replies[0].embeds.length, 2);
     assert.equal(form.replies[0].components[0].components[0].options.length, 2);
@@ -229,8 +212,8 @@ test("avatar lookup failure still saves the character", async () => {
   assert.equal(bot.saved[0].avatarUrl, null);
   assert.equal(bot.saved[0].greeting, "Hi, I'm Test!");
   assert.match(form.replies[0].content, /Test was saved, but I couldn't find a suitable picture/);
-  assert.match(form.replies[0].content, /upload a picture manually using \/character avatar: select your character and attach a picture with the image option/);
-  assert.match(form.replies[0].content, /chat with Test by using \/character chat/);
+  assert.match(form.replies[0].content, /upload one from the menu/);
+  assert.match(form.replies[0].content, /Press Chat below/);
   assert.equal(form.replies[0].components.length, 2);
   assert.equal(bot.released(), 1);
 });
@@ -277,8 +260,8 @@ test("avatar command previews choices and changes the picture only after selecti
   });
   await bot.handleCharacterModal(interaction());
 
-  const command = avatarCommandInteraction("saved-character");
-  await bot.handleCharacterAvatarCommand(command);
+  const command = interaction();
+  await bot.handleCharacterAvatar(command, "saved-character");
   assert.equal(command.replies[0].embeds[0].image.url, newBatch[0]);
   assert.match(command.replies[0].content, /current picture will stay until you select one/);
   assert.equal(bot.updated.length, 0);
@@ -452,7 +435,7 @@ test("a supplied backstory saves immediately without a second step", async () =>
   assert.equal(bot.saved.length, 1);
   assert.equal(bot.saved[0].backstory, "A character background");
   assert.equal(form.replies[0].components.length, 3);
-  assert.match(form.replies[0].content, /chat with Test by using \/character chat/);
+  assert.match(form.replies[0].content, /Press Chat below/);
 });
 
 test("database failures still report that saving failed", async () => {

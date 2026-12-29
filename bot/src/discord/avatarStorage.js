@@ -1,5 +1,7 @@
 const { randomBytes } = require("node:crypto");
 const sharp = require("sharp");
+const { downloadImage } = require("../ai/avatarCrop");
+const { updateCharacterEmoji } = require("../database/characters");
 
 // Discord signs attachment links and they expire. Emoji links do not,
 // so uploaded avatars are stored as emojis owned by the bot's application.
@@ -45,4 +47,42 @@ async function removeStoredAvatar(client, emojiId) {
   }
 }
 
-module.exports = { prepareAvatarImage, removeStoredAvatar, storeAvatar };
+// The emoji that shows this character's current picture, or null.
+function getCharacterEmoji(character) {
+  if (character.avatarEmojiId) {
+    return { id: character.avatarEmojiId, animated: /\.gif(\?|$)/.test(character.avatarUrl || "") };
+  }
+  const emoji = character.chatEmoji;
+  return emoji && emoji.sourceUrl === character.avatarUrl ? emoji : null;
+}
+
+const unusablePictures = new Set();
+
+// Pictures from a search are only links, so store one as an emoji the first
+// time it is needed. Chatting still works without it.
+async function ensureCharacterEmoji(client, character) {
+  const sourceUrl = character.avatarUrl;
+  if (!sourceUrl || getCharacterEmoji(character) || unusablePictures.has(sourceUrl)) return character;
+  try {
+    const stored = await storeAvatar(client, await downloadImage({ url: sourceUrl }));
+    const chatEmoji = { id: stored.emojiId, animated: stored.url.includes(".gif"), sourceUrl };
+    if (!await updateCharacterEmoji(character._id, character.ownerUserId, chatEmoji)) {
+      await removeStoredAvatar(client, stored.emojiId);
+      return character;
+    }
+    await removeStoredAvatar(client, character.chatEmoji?.id);
+    return { ...character, chatEmoji };
+  } catch (error) {
+    unusablePictures.add(sourceUrl);
+    console.error("Could not prepare a character's chat picture:", error.message);
+    return character;
+  }
+}
+
+module.exports = {
+  ensureCharacterEmoji,
+  getCharacterEmoji,
+  prepareAvatarImage,
+  removeStoredAvatar,
+  storeAvatar,
+};

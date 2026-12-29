@@ -52,9 +52,8 @@ function setup({ settings = ALWAYS_OPEN, decide, conversation = {} } = {}) {
       if (name === "discord.js") return { ChannelType: { PrivateThread: 12 } };
       if (name === "../database/characters") return database;
       if (name === "../ai/checkInPolicy") return policy;
-      if (name === "../ai/characterAvatar") return { DEFAULT_AVATAR_URL: "avatar" };
-      if (name === "./characterWebhooks") return {
-        sendCharacterMessage: async (thread, message) => { sent.push(message.content); return { id: "m1" }; },
+      if (name === "./characterMessages") return {
+        sendCharacterMessage: async (thread, character, content) => { sent.push(content); return { id: "m1" }; },
       };
       if (name === "../ai/gemini") return {
         decideCheckIn: async (character, history, options) => {

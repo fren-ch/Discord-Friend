@@ -274,7 +274,7 @@ async function verifyAvatarImages(character, identity, results, words, onImagesC
         "canonicalName and canonicalWork are likely corrections of what the user typed. Image titles are hints, not proof.",
         "Reject images where the character cannot be confidently identified, and images of a cosplayer or a voice actor unless the character is a real person.",
         "Reject photos of physical products, such as figures, figurines, statues, dolls, plushies, toys, cards and other merchandise.",
-        "Reject collages, split panels, memes, logos, large text or watermarks, sexualized images, and images where another character is as prominent.",
+        "Reject collages, split panels, memes, logos, large text or watermarks, sexualized images, and group pictures, even when the character is in them, unless the request asks for a group.",
         "Rank by how well the image works as a small round picture: the face is clear, large, sharp and not cut off, and the character looks as they usually do. Rank gag or distorted faces, added frames or borders, and visible watermarks lower.",
         "Artwork, official art and in-game screenshots are all fine. A full-body image is acceptable but ranks below a clear face.",
         "When several images are the same picture or nearly the same, keep only the best one. Prefer variety among equally good images.",
@@ -308,7 +308,7 @@ async function verifyAvatarImages(character, identity, results, words, onImagesC
       ],
 
       generation_config: {
-        thinking_level: "low",
+        thinking_level: words ? "medium" : "low",
         max_output_tokens: 4096,
       },
     },

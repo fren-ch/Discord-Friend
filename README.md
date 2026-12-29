@@ -630,7 +630,7 @@ The bot registers one global command, `/menu`. It works in servers, where only t
 
 - **Choose a character** shows one of the user's saved profiles, with buttons for everything below. Each user can save up to 10 profiles.
 - **New character** opens a form for a character's name, optional franchise/source, personality, and backstory, plus a checkbox for original characters that skips the avatar search. The name is the only required field. Once the character is saved, a button opens a second form for its optional speaking style and greeting. Supplying the franchise/source helps Gemini identify the right character and find a matching avatar.
-- **Chat** makes this the character that answers in the user's direct messages.
+- **Chat** opens a private thread with the character in the current server. **Chat in DMs** makes this the character that answers in the user's direct messages instead.
 - **Edit** changes the profile fields, or the speaking style and greeting. The forms open with the saved values filled in.
 - **Find a picture** searches for profile pictures to choose from. **Upload a picture** takes an image of up to 10 MB.
 - **Memories** shows what a character remembers about the user, and lets them delete chosen facts or all of them.
@@ -864,15 +864,20 @@ commands does not automatically install the bot into a server.
 
 1. Run `/menu` in a server with the bot, or send the bot a direct message.
 2. Press **New character** and enter the name and any optional details. After it saves, press **Set speaking style and greeting** if you want to add those.
-3. Press **Chat**. The character is now waiting in your direct messages with the bot.
-4. Write to them there. Press **Menu**, or run `/menu`, to switch characters.
+3. Press **Chat**, then open the thread the bot links to and write there. To chat in direct messages instead, press **Chat in DMs**.
 
-All of a user's characters share one direct message channel, and the last one
+In a server, each character gets a private thread per user and appears as the
+sender with its own name and picture. Other members cannot see the thread, but
+Discord always lets the server's owner, anyone with **Administrator**, and
+anyone with **Manage Threads** open it. A bot cannot prevent that. Server admins
+cannot open direct messages with the bot. The bot needs **Create Private
+Threads**, **Send Messages in Threads** and **Manage Webhooks** in the channel.
+
+In direct messages, all of a user's characters share one direct message channel, and the last one
 opened answers. Each keeps its own conversation. In direct messages a bot has a
 single name and picture, so each reply starts with the character's picture and
-name instead. If a character already has a chat in a server thread, its history
-continues in direct messages. Old threads still work, using a webhook that shows
-the character's name and avatar as the sender.
+name instead. A character's history carries over between threads and direct
+messages when the chat is opened from the menu.
 
 If you don't set a greeting, the bot generates a short one from the character's
 profile when it is created. You can replace it with **Edit**. A greeting you

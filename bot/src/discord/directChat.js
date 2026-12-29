@@ -1,6 +1,7 @@
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, escapeMarkdown } = require("discord.js");
 const {
   DIRECT_CHAT_GUILD_ID,
+  appendHistory,
   claimGreetingDelivery,
   createConversation,
   getConversationByCharacter,
@@ -38,17 +39,17 @@ function menuButtonRow() {
   );
 }
 
-async function startConversation(ownerUserId, character) {
+async function startConversation(ownerUserId, character, { threadId, guildId }) {
   const settings = await getUserSettings(ownerUserId);
-  // A chat that began in a server thread carries on here.
+  // A chat that began somewhere else carries on here.
   const [previous] = (await getConversationsByCharacter(ownerUserId, character._id))
     .filter((conversation) => conversation.messages?.some((message) => message.role === "user"))
     .sort((a, b) => b.updatedAt - a.updatedAt);
   const history = previous?.messages || [];
   try {
     return await createConversation({
-      threadId: directChatKey(ownerUserId, character._id),
-      guildId: DIRECT_CHAT_GUILD_ID,
+      threadId,
+      guildId,
       ownerUserId,
       characterId: character._id,
       greeting: previous ? null : await generateCharacterGreeting(character),
@@ -60,23 +61,34 @@ async function startConversation(ownerUserId, character) {
     });
   } catch (error) {
     // Another request created it first, or its confirmation was lost.
-    const saved = await getConversationByThread(
-      directChatKey(ownerUserId, character._id), ownerUserId
-    );
+    const saved = await getConversationByThread(threadId, ownerUserId);
     if (saved) return saved;
     throw error;
   }
+}
+
+// Adds what was said to this character elsewhere since this chat was last used.
+async function catchUp(conversation, character) {
+  const lastAt = Number(conversation.messages?.at(-1)?.createdAt || 0);
+  const missed = (await getConversationsByCharacter(conversation.ownerUserId, character._id))
+    .filter(({ _id }) => String(_id) !== String(conversation._id))
+    .flatMap(({ messages }) => messages || [])
+    .filter(({ createdAt }) => Number(createdAt) > lastAt)
+    .sort((a, b) => a.createdAt - b.createdAt);
+  if (missed.length) await appendHistory(conversation._id, conversation.ownerUserId, missed);
 }
 
 // Checks actual messages before recovering a send whose outcome is unknown.
 async function findDeliveredGreeting(channel, text) {
   const messages = await channel.messages.fetch({ limit: 100 });
   return messages.find((message) =>
-    message.author.id === channel.client.user.id && message.content.endsWith(`\n${text}`));
+    (message.author.id === channel.client.user.id || message.webhookId) &&
+    `\n${message.content}`.endsWith(`\n${text}`));
 }
 
 async function ensureGreeting(channel, conversation, character) {
-  const { status, text } = conversation.greetingDelivery;
+  // Older conversations have no delivery state.
+  const { status, text } = conversation.greetingDelivery || { status: "sent" };
   const { ownerUserId } = conversation;
   if (status === "sent") return;
 
@@ -106,7 +118,10 @@ async function openDirectChat(client, user, savedCharacter) {
   const existing = await getConversationByCharacter({
     ownerUserId: user.id, characterId: character._id, guildId: DIRECT_CHAT_GUILD_ID,
   });
-  const conversation = existing || await startConversation(user.id, character);
+  const conversation = existing || await startConversation(user.id, character, {
+    threadId: directChatKey(user.id, character._id), guildId: DIRECT_CHAT_GUILD_ID,
+  });
+  await catchUp(conversation, character);
   const continues = conversation.messages?.length > 0;
 
   try {
@@ -127,4 +142,12 @@ async function openDirectChat(client, user, savedCharacter) {
   return channel;
 }
 
-module.exports = { ChatSetupError, directChatKey, getActiveDirectChat, openDirectChat };
+module.exports = {
+  ChatSetupError,
+  catchUp,
+  directChatKey,
+  ensureGreeting,
+  getActiveDirectChat,
+  openDirectChat,
+  startConversation,
+};

@@ -127,7 +127,7 @@ client.on(Events.MessageCreate, lifecycle.handle(async (message) => {
     await message.reply({
       ...(direct
         ? await homeView(message.author.id)
-        : { content: "Use `/menu` to create characters and chat with them in your direct messages." }),
+        : { content: "Use `/menu` to create characters and chat with them." }),
       allowedMentions: { parse: [] },
     });
     return;

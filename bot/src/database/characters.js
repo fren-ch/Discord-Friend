@@ -314,6 +314,25 @@ async function saveConversationExchange({
   }
 }
 
+// Continues a conversation in a new thread after its old one was deleted.
+async function moveConversation(conversationId, ownerUserId, threadId) {
+  if (!conversationsCollection) throw new Error("MongoDB has not been connected");
+  const result = await conversationsCollection.updateOne(
+    { _id: conversationId, ownerUserId },
+    { $set: { threadId, updatedAt: new Date() } }
+  );
+  if (result.matchedCount !== 1) throw new Error("Could not find the conversation to move");
+}
+
+// Copies messages the user exchanged with the same character somewhere else.
+async function appendHistory(conversationId, ownerUserId, messages) {
+  if (!conversationsCollection) throw new Error("MongoDB has not been connected");
+  await conversationsCollection.updateOne(
+    { _id: conversationId, ownerUserId },
+    { $push: { messages: { $each: messages, $slice: -250 } } }
+  );
+}
+
 async function recordCheckInActivity(threadId, ownerUserId, nextCheckInAt) {
   if (!conversationsCollection) {
     throw new Error("MongoDB has not been connected");
@@ -337,8 +356,8 @@ async function recordCheckInActivity(threadId, ownerUserId, nextCheckInAt) {
   }
 }
 
-// Only the character the user is talking to may write first, so an answer never
-// reaches the wrong one. A chat resumes its schedule when the user writes there.
+// A character writes first in one place only. In direct messages, only the one
+// the user is talking to does, so an answer never reaches the wrong character. A chat resumes its schedule when the user writes there.
 async function pauseOtherCheckIns(ownerUserId, threadId, characterId) {
   if (!conversationsCollection) {
     throw new Error("MongoDB has not been connected");
@@ -347,7 +366,10 @@ async function pauseOtherCheckIns(ownerUserId, threadId, characterId) {
     {
       ownerUserId,
       threadId: { $ne: threadId },
-      $or: [{ guildId: DIRECT_CHAT_GUILD_ID }, { characterId }],
+      $or: [
+        { characterId },
+        ...(threadId.startsWith(`${DIRECT_CHAT_GUILD_ID}:`) ? [{ guildId: DIRECT_CHAT_GUILD_ID }] : []),
+      ],
     },
     { $set: { nextCheckInAt: null, checkInPlan: null, updatedAt: new Date() } }
   );
@@ -606,6 +628,8 @@ function closeDatabase() {
 }
 
 module.exports = {
+  appendHistory,
+  moveConversation,
   DIRECT_CHAT_GUILD_ID,
   pauseOtherCheckIns,
   updateCharacterEmoji,

@@ -13,6 +13,7 @@ function setup(answers) {
       if (name === "node:crypto") return { randomInt: () => 0 };
       if (name === "@google/genai") return { GoogleGenAI: class {} };
       if (name === "./checkInPolicy") return require("../src/ai/checkInPolicy");
+      if (name === "./model") return require("../src/ai/model");
       if (name === "../limits/requestLimits") return {
         async generateWithLimit(client, params) {
           calls.push(params);

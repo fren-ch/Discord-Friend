@@ -96,15 +96,12 @@ async function deployCommands() {
 // Create a new REST instance and set the bot token 
   const rest = new REST({ version: "10" }).setToken(DISCORD_TOKEN);
 
-  console.log("Registered /character globally.");
-
-
   await rest.put(
     Routes.applicationCommands(DISCORD_CLIENT_ID),
     { body: [characterCommand.toJSON()] }
   );
 
-  console.log("Registered /character in your test server.");
+  console.log("Registered /character globally.");
 }
 
 deployCommands().catch((error) => {

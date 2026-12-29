@@ -1,3 +1,4 @@
+const { getGeminiModel } = require("./model");
 const sharp = require("sharp");
 const { GoogleGenAI } = require("@google/genai");
 const { generateWithLimit } = require("../limits/requestLimits");
@@ -64,7 +65,7 @@ async function cropUploadedAvatar(attachment, character) {
       .png().toBuffer();
     ai ||= new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
     const response = await generateWithLimit(ai, {
-      model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
+      model: getGeminiModel(),
       store: false,
       system_instruction: [
         "Locate the main subject's face in this uploaded character avatar image.",

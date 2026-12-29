@@ -31,9 +31,14 @@ const {
   handleCharacterModal,
 } = require("./interactions/characterModal");
 const {
+  handleMemoriesCommand,
+  handleMemoryComponent,
+} = require("./interactions/memories");
+const {
   handleCheckInSettingsCommand,
   respondWithTimeZones,
 } = require("./interactions/checkInSettings");
+const { recallMemories, updateMemories } = require("./memory/longTermMemory");
 const { buildCharacterInput } = require("./ai/characterInput");
 const { generateCharacterReply } = require("./ai/gemini");
 const { checkChatSettings, getChatModel } = require("./ai/model");
@@ -131,7 +136,8 @@ client.on(Events.MessageCreate, lifecycle.handle(async (message) => {
         { name: "/character view", value: "View a saved character's details." },
         { name: "/character avatar", value: "Change a saved character's profile picture." },
         { name: "/character checkins", value: "Choose if and when characters may message you first." },
-        { name: "/character delete", value: "Delete a character and its saved chat history." }
+        { name: "/character memories", value: "See or delete what a character remembers about you." },
+        { name: "/character delete", value: "Delete a character, its memories, and its saved chat history." }
       )
       .setFooter({ text: "Use these commands in a server text channel." });
 
@@ -240,7 +246,8 @@ client.on(Events.MessageCreate, lifecycle.handle(async (message) => {
       const aiInput = buildCharacterInput(
         character,
         conversation.messages || [],
-        userMessage
+        userMessage,
+        await recallMemories(conversation, userMessage)
       );
       finishStage("generate");
 
@@ -260,6 +267,8 @@ client.on(Events.MessageCreate, lifecycle.handle(async (message) => {
       finishStage("discordDelivery");
 
       exchangeSaved = true;
+      // Learn in the background so it never delays the conversation.
+      void lifecycle.track(() => updateMemories(threadId, message.author.id));
 
       for (const [index, content] of replyMessageGroups.flat().entries()) {
         let typingDelay = getTypingDelay(content);
@@ -349,6 +358,14 @@ client.on(Events.InteractionCreate, lifecycle.handle(async (interaction) => {
     }
 
     if (
+      interaction.isMessageComponent() &&
+      interaction.customId.startsWith("character:memory:")
+    ) {
+      await handleMemoryComponent(interaction);
+      return;
+    }
+
+    if (
       interaction.isButton() &&
       interaction.customId.startsWith("character:delete:")
     ) {
@@ -413,7 +430,7 @@ client.on(Events.InteractionCreate, lifecycle.handle(async (interaction) => {
 
         await interaction.editReply({
           content: deleted
-            ? `Deleted **${character.name}**, its saved conversation history, and its chat threads.`
+            ? `Deleted **${character.name}**, its memories, its saved conversation history, and its chat threads.`
             : "This character was already deleted or is no longer available.",
           components: [],
         });
@@ -442,7 +459,7 @@ client.on(Events.InteractionCreate, lifecycle.handle(async (interaction) => {
       interaction.isAutocomplete() &&
       interaction.commandName === "character" &&
       (
-        ["avatar", "chat", "delete", "view"].includes(interaction.options.getSubcommand())
+        ["avatar", "chat", "delete", "memories", "view"].includes(interaction.options.getSubcommand())
       )
     ) {
       const search = interaction.options.getFocused().toLowerCase();
@@ -516,6 +533,11 @@ client.on(Events.InteractionCreate, lifecycle.handle(async (interaction) => {
         return;
       }
 
+      if (subcommand === "memories") {
+        await handleMemoriesCommand(interaction);
+        return;
+      }
+
       if (subcommand === "checkins") {
         await handleCheckInSettingsCommand(interaction);
         return;
@@ -561,7 +583,7 @@ client.on(Events.InteractionCreate, lifecycle.handle(async (interaction) => {
         await interaction.editReply({
           content:
             `Are you sure you want to permanently delete **${character.name}**? ` +
-            "This also deletes its saved conversation history and chat threads.",
+            "This also deletes its memories, saved conversation history, and chat threads.",
           components: [row],
           allowedMentions: { parse: [] },
         });

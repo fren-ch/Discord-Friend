@@ -1,3 +1,4 @@
+const { getGeminiModel } = require("./model");
 const { generateWithLimit } = require("../limits/requestLimits");
 const { GoogleGenAI } = require("@google/genai");
 
@@ -28,7 +29,7 @@ async function buildAvatarQuery(character, expanded = false, alternate = false) 
 
   const response = await generateWithLimit(ai,
     {
-      model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
+      model: getGeminiModel(),
       store: false,
       system_instruction: [
         expanded
@@ -284,7 +285,7 @@ async function verifyAvatarImages(character, results, searchQuery, diverse = fal
 
   const response = await generateWithLimit(ai, 
     {
-      model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
+      model: getGeminiModel(),
       store: false,
 
       system_instruction: [

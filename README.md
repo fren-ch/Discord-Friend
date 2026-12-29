@@ -673,7 +673,7 @@ privacy notice, consent process, and retention policy before inviting users.
 
 Requirements: Node.js 20.19 or newer, a Discord bot application, and a MongoDB database. MongoDB Atlas is supported.
 
-Create `bot/.env` with your own values:
+Copy `bot/.env.example` to `bot/.env` and fill in your own values:
 
 ```dotenv
 DISCORD_TOKEN=your_discord_bot_token
@@ -690,6 +690,10 @@ Gemini and Brave Search credentials are required: Gemini generates replies and
 verifies avatars, while Brave Search finds avatar candidates. In the Discord
 Developer Portal, invite the bot with the `bot` and `applications.commands`
 scopes. The bot also uses the privileged Message Content intent.
+
+`GEMINI_MODEL` is optional and defaults to `gemini-3.5-flash-lite`. On Gemini's
+free tier, Google can use the messages to improve its products. On the paid tier
+it does not, so turn on billing before inviting other people.
 
 For MongoDB Atlas, create a database user under **Database Access**, allow the bot computer's IP under **Network Access**, and copy the Node.js URI from **Connect → Drivers**. Use the database user's credentials, not your Atlas website login. For an `mongodb+srv://` connection string, use the hostname exactly as Atlas provides it and do not add a port. URL-encode special characters in the password.
 
@@ -724,7 +728,7 @@ Install the MongoDB for VS Code extension, choose **Add Connection**, and connec
 
 - Profiles cannot yet be edited through Discord commands.
 - Long-term memories are chosen by importance, matching words, and age once a character has more than 40; there is no embedding-based semantic search.
-- Automated tests and continuous deployment are not configured. The deployment instructions below describe a manual hosted setup; validate it in a private test server before broader use.
+- Run the tests with `npm test` in `bot`. They do not run automatically, and deploys are manual. Validate a deploy in a private test server before broader use.
 
 
 
@@ -770,62 +774,60 @@ Give the bot these permissions:
 Channel permission overrides must also allow the bot to perform these actions.
 Users need permission to use application commands in the selected channel.
 
-### 2. Configure the Bot Host
+### 2. Deploy to Fly.io
 
-Use a host that supports a continuously running Node.js process.
+The setup in `bot/fly.toml` and `bot/Dockerfile` runs one small, always-on
+machine. It costs about $3.69 a month, which fits in the $5 of monthly usage in
+Fly's Free plan once a card is added (prices checked December 2026).
 
-For a service connected to this repository, configure:
+First fill in `bot/.env` from `bot/.env.example`. Then install the Fly command
+line tool. On Windows, in PowerShell:
 
-- Root directory: `bot`
-- Install command: `npm install`
-- Start command: `npm start`
-- Running instances: `1`
-- Node.js: `22`
-
-Add these environment variables through the hosting dashboard:
-
-```dotenv
-DISCORD_TOKEN=your_bot_token
-DISCORD_CLIENT_ID=your_application_id
-
-MONGODB_URI=your_mongodb_connection_string
-MONGODB_DATABASE=discord_friend
-
-GEMINI_API_KEY=your_gemini_key
-GEMINI_MODEL=gemini-3.5-flash-lite
-BRAVE_SEARCH_API_KEY=your_brave_search_key
+```powershell
+powershell -Command "iwr https://fly.io/install.ps1 -useb | iex"
 ```
 
-Allow the hosting service to connect to MongoDB Atlas using its Network Access
-settings.
+On macOS use `brew install flyctl`. Open a new terminal and run these from the
+repository root, replacing `my-discord-friend` with a name of your own:
 
-Do not commit or distribute a populated `.env` file.
-The per-channel webhook implementation does not require
-`CHARACTER_WEBHOOK_URL`.
+```powershell
+cd bot
+fly auth signup
+fly apps create my-discord-friend
+Get-Content .env | Where-Object { $_ -match '^[A-Z_]+=.+' } | fly secrets import --stage -a my-discord-friend
+fly deploy --ha=false -a my-discord-friend
+```
 
-### 3. Start the Bot
-
-For local testing, run from the repository root:
+On macOS or Linux, the secrets line is:
 
 ```bash
-cd bot
-npm install
-npm run deploy:commands
-npm start
+grep -E '^[A-Z_]+=.+' .env | fly secrets import --stage -a my-discord-friend
 ```
 
-Register the global commands with `npm run deploy:commands` before the first
-start and whenever the command definition changes. `npm start` only starts the
-bot process.
+Use `fly auth login` if you already have an account. Keep `--ha=false`, because
+two running copies would both reply. Each deploy registers the slash commands
+before it starts the bot, so `npm run deploy:commands` is only for local use.
 
-Check the logs for:
+The bot also needs access to MongoDB Atlas under **Network Access**. Fly's
+outgoing address can change, so choose one:
 
-```text
-Logged in as ...
+- Allow `0.0.0.0/0`. This is free, but the database then relies on its password
+  alone, so use a long generated one.
+- Run `fly ips allocate-egress -a my-discord-friend -r iad` and allow only the
+  IPv4 address it prints. This costs $3.60 a month and brings the total above
+  the free usage.
+
+Any other host that runs a Dockerfile as an always-on worker also works. Run
+exactly one instance.
+
+### 3. Confirm the Bot is Running
+
+```bash
+fly logs -a my-discord-friend
 ```
 
-Keep the process running. After the hosted copy works, stop your local copy
-to prevent duplicate replies.
+Look for `Logged in as ...`. Stop any copy on your own computer to prevent
+duplicate replies. To deploy a later change, run the `fly deploy` line again.
 
 ### 4. Install the Bot in a Server
 

@@ -1,3 +1,4 @@
+const { getGeminiModel } = require("./model");
 const { generateWithLimit } = require("../limits/requestLimits");
 const { GoogleGenAI } = require("@google/genai");
 const { getCheckInPolicy } = require("./checkInPolicy");
@@ -61,7 +62,7 @@ async function generateAIGreeting(character) {
     speakingStyle: character.speakingStyle || "",
   };
   const response = await generateWithLimit(getAIClient(), {
-    model: process.env.GEMINI_MODEL || "gemini-3.8-flash",
+    model: getGeminiModel(),
     system_instruction: [
       "Write the first greeting this fictional character sends when a new",
       "private conversation opens.",
@@ -151,7 +152,7 @@ async function generateCheckInCandidate(character, history, previous, rejected, 
     .slice(-12)
     .map(({ role, content }) => ({ role, content }));
   const response = await generateWithLimit(getAIClient(), {
-    model: process.env.GEMINI_MODEL || "gemini-3.8-flash",
+    model: getGeminiModel(),
     system_instruction: [
       "Write one brief, low-pressure check-in from this fictional character",
       "to someone they have not heard from recently.",
@@ -205,7 +206,7 @@ async function generateCharacterReply(aiInput) {
   const transcript = JSON.stringify(aiInput.messages, null, 2);
 
   const response = await generateWithLimit(client, {
-    model: process.env.GEMINI_MODEL || "gemini-3.8-flash",
+    model: getGeminiModel(),
 
     system_instruction: [
       aiInput.systemInstruction,

@@ -1,5 +1,6 @@
 const { GoogleGenAI } = require("@google/genai");
 const { generateWithLimit } = require("../limits/requestLimits");
+const { getGeminiModel } = require("./model");
 
 const MAX_MEMORY_LENGTH = 200;
 const MAX_NEW_MEMORIES = 10;
@@ -72,7 +73,7 @@ async function extractMemoryChanges(messages, memories) {
   ai ||= new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
   const response = await generateWithLimit(ai, {
-    model: process.env.GEMINI_MODEL || "gemini-3.8-flash",
+    model: getGeminiModel(),
     system_instruction: INSTRUCTIONS,
     input: JSON.stringify({
       savedFacts: memories.map((memory, index) => ({ id: index + 1, text: memory.text })),

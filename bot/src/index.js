@@ -37,6 +37,7 @@ const {
 const { recallMemories, updateMemories } = require("./memory/longTermMemory");
 const { buildCharacterInput } = require("./ai/characterInput");
 const { generateCharacterReply } = require("./ai/gemini");
+const { getGeminiModel } = require("./ai/model");
 const { DEFAULT_AVATAR_URL } = require("./ai/characterAvatar");
 const { getNextCheckInAt, startCheckInScheduler } = require("./discord/checkIns");
 const {
@@ -342,7 +343,7 @@ client.on(Events.MessageCreate, lifecycle.handle(async (message) => {
       finishStage("complete");
       console.log("Character reply timing:", {
         messageId: message.id,
-        model: process.env.GEMINI_MODEL || "gemini-3.8-flash",
+        model: getGeminiModel(),
         ...timings,
         totalMs: Math.round(performance.now() - receivedAt),
       });

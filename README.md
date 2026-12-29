@@ -632,7 +632,8 @@ The bot registers a global `/character` command with these subcommands:
 - `/character list` privately lists the user's saved profiles, including their IDs. Each user can save up to 10 profiles.
 - `/character view` privately displays a profile when its ID belongs to the user.
 - `/character avatar` lets you upload an image or search for and choose a new profile picture for one of your saved characters.
-- `/character delete` lets you choose an owned profile by name, then asks for confirmation before deleting it, its saved conversation history, and its Discord chat threads.
+- `/character memories` privately shows what a character remembers about you, and lets you delete chosen facts or all of them.
+- `/character delete` lets you choose an owned profile by name, then asks for confirmation before deleting it, its memories, its saved conversation history, and its Discord chat threads.
 - `!help` posts a quick guide to the character commands in a server channel.
 
 Character creation searches for and verifies up to 10 avatar images. If a `pfp` search finds no suitable image, it broadens the query to character portraits, artwork, and (for game characters) screenshots and gameplay images. The first verified result is used by default; an ephemeral image picker lets the user preview and choose another result, or request 10 different images. Follow-up searches request 50 results with SafeSearch disabled, sample across those results, and allow any image category when the character is identifiable; previously shown image URLs are excluded. Follow-up searches do not use the character-creation cooldown, although simultaneous lookups for the same user are still prevented. If lookup fails, the character is still saved and the avatar lookup can be retried. Each saved MongoDB document includes `ownerUserId`, the form fields, `avatarUrl`, `createdAt`, and `updatedAt`. MongoDB adds the document `_id`. Profiles are filtered by the invoking Discord user's ID for list and view operations.
@@ -647,6 +648,16 @@ messages in MongoDB, retaining up to 250 messages per conversation; up to the
 most recent 20 are used to generate a reply. Gemini requests do not enable
 provider-side conversation storage.
 
+Characters also keep long-term memories. About every 10 messages, or sooner when
+the user says something like "remember" or "call me", the bot sends the new
+messages and the saved facts to Gemini, which adds, updates, or removes lasting
+facts about the user. This adds one Gemini request each time. Facts are stored
+in the `memories` collection, up to 100 per character, and up to 40 relevant
+ones are included when generating a reply. Each character has its own memories
+and never sees another character's. Users can see and delete them with
+`/character memories`. A deleted fact is not learned again from messages already
+sent, although the character can still see the most recent 20 messages.
+
 Automatic character check-ins are enabled by default. After a random 1–24
 hours without user activity, a character can send one check-in in its existing
 private thread. It waits for the user to reply before sending another. Disable
@@ -654,8 +665,8 @@ check-ins by setting `CHECK_INS_ENABLED` to `false` in
 `bot/src/discord/checkIns.js`.
 
 Users should be told that messages are processed by Gemini and saved in the
-bot's MongoDB database. Deleting a character deletes its saved conversations
-and attempts to delete its associated chat threads. Establish an appropriate
+bot's MongoDB database. Deleting a character deletes its memories and saved
+conversations and attempts to delete its associated chat threads. Establish an appropriate
 privacy notice, consent process, and retention policy before inviting users.
 
 ### Setup and Run
@@ -712,7 +723,7 @@ Install the MongoDB for VS Code extension, choose **Add Connection**, and connec
 ### Current Limitations
 
 - Profiles cannot yet be edited through Discord commands.
-- The bot uses recent conversation history, but does not implement a separate long-term memory or semantic retrieval system.
+- Long-term memories are chosen by importance, matching words, and age once a character has more than 40; there is no embedding-based semantic search.
 - Automated tests and continuous deployment are not configured. The deployment instructions below describe a manual hosted setup; validate it in a private test server before broader use.
 
 

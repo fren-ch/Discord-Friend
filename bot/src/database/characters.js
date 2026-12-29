@@ -3,6 +3,7 @@
 const { MongoClient, ObjectId } = require("mongodb");
 
 let mongoClient;
+let database;
 let charactersCollection;
 let conversationsCollection;
 
@@ -21,15 +22,15 @@ async function connectToDatabase() {
   try {
     await mongoClient.connect();
 
-    const database = mongoClient.db(
+    const connected = mongoClient.db(
       process.env.MONGODB_DATABASE || "discord_friend"
     );
 
-    const collection = database.collection("characters");
+    const collection = connected.collection("characters");
     await collection.createIndex({ ownerUserId: 1, createdAt: -1 });
 
     // Create a unique index on the threadId field in the conversations collection
-    const conversations = database.collection("conversations");
+    const conversations = connected.collection("conversations");
 
     await conversations.createIndex(
       { threadId: 1 },
@@ -47,6 +48,9 @@ async function connectToDatabase() {
 
     await conversations.createIndex({ nextCheckInAt: 1 });
 
+    await connected.collection("memories").createIndex({ ownerUserId: 1, characterId: 1 });
+
+    database = connected;
     charactersCollection = collection;
     conversationsCollection = conversations;
 
@@ -56,6 +60,14 @@ async function connectToDatabase() {
     mongoClient = undefined;
     throw error;
   }
+}
+
+function getDatabase() {
+  if (!database) {
+    throw new Error("MongoDB has not been connected");
+  }
+
+  return database;
 }
 
 function getCollection() {
@@ -145,6 +157,7 @@ async function deleteCharacterAndConversations(id, ownerUserId) {
   }
 
   await conversationsCollection.deleteMany({ ownerUserId, characterId });
+  await getDatabase().collection("memories").deleteMany({ ownerUserId, characterId });
   return true;
 }
 
@@ -497,6 +510,7 @@ module.exports = {
   markCheckInFailure,
   recoverStaleCheckIns,
   connectToDatabase,
+  getDatabase,
   saveCharacter,
   updateCharacterAvatar,
   recordAvatarImagesChecked,

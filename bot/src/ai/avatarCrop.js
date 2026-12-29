@@ -92,4 +92,4 @@ async function cropUploadedAvatar(attachment, character) {
   }
 }
 
-module.exports = { cropUploadedAvatar, faceCrop };
+module.exports = { MAX_IMAGE_BYTES, cropUploadedAvatar, downloadImage, faceCrop };

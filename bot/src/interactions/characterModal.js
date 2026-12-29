@@ -8,7 +8,9 @@ const {
 const { randomUUID } = require("node:crypto");
 const { saveCharacter, getCharactersByOwner, getCharacterById, updateCharacterAvatar, recordAvatarImagesChecked } = require("../database/characters");
 const { findCharacterAvatars } = require("../ai/characterAvatar");
-const { cropUploadedAvatar } = require("../ai/avatarCrop");
+const { MAX_IMAGE_BYTES, cropUploadedAvatar, downloadImage } = require("../ai/avatarCrop");
+const { removeStoredAvatar, storeAvatar } = require("../discord/avatarStorage");
+const { voiceButtonRow } = require("./characterEdit");
 const { generateCharacterGreeting } = require("../ai/gemini");
 const {
   LimitError,
@@ -140,6 +142,7 @@ async function handleCharacterAvatarSelect(interaction) {
     return;
   }
 
+  await removeStoredAvatar(interaction.client, character.avatarEmojiId);
   pendingAvatarSelections.delete(token);
   await interaction.editReply({
     content: `Updated the avatar for ${character.name}.`,
@@ -261,24 +264,25 @@ async function handleCharacterAvatarCommand(interaction) {
         await interaction.editReply("Please upload an image file, such as PNG, JPG, or GIF.");
         return;
       }
+      if (uploadedImage.size > MAX_IMAGE_BYTES) {
+        await interaction.editReply("Please upload an image smaller than 10 MB.");
+        return;
+      }
 
       release = reserveAvatarLookup(interaction.user.id);
       const cropped = await cropUploadedAvatar(uploadedImage, character);
-      let avatarUrl = uploadedImage.url;
-      if (cropped) {
-        // Discord hosts the processed image; save its URL rather than the
-        // attachment:// reference used for the upload preview.
-        const message = await interaction.editReply({
-          content: `Saving face-centered avatar for ${character.name}...`,
-          files: [{ attachment: cropped, name: "character-avatar.png" }],
-          embeds: [{ image: { url: "attachment://character-avatar.png" } }],
-          allowedMentions: { parse: [] },
-        });
-        avatarUrl = message.attachments.first()?.url;
-        if (!avatarUrl) throw new Error("Discord did not return the cropped avatar attachment");
-      }
-
-      const updated = await updateCharacterAvatar(id, interaction.user.id, avatarUrl);
+      const stored = await storeAvatar(
+        interaction.client,
+        cropped || await downloadImage(uploadedImage)
+      );
+      // If this throws, the save may still have landed, so keep both images.
+      const updated = await updateCharacterAvatar(
+        id, interaction.user.id, stored.url, stored.emojiId
+      );
+      await removeStoredAvatar(
+        interaction.client,
+        updated ? character.avatarEmojiId : stored.emojiId
+      );
       if (!updated) {
         await interaction.editReply("I could not find that profile in your saved characters.");
         return;
@@ -287,9 +291,9 @@ async function handleCharacterAvatarCommand(interaction) {
       await interaction.editReply({
         content: cropped
           ? `Uploaded avatar updated for ${character.name}, cropped around the face.`
-          : `Uploaded avatar updated for ${character.name}. I kept the original image because face cropping was unavailable.`,
+          : `Uploaded avatar updated for ${character.name}. I used the whole image because face cropping was unavailable.`,
         embeds: [{
-          image: { url: avatarUrl },
+          image: { url: stored.url },
         }],
         allowedMentions: { parse: [] },
       });
@@ -361,6 +365,7 @@ async function handleCharacterAvatarRetry(interaction) {
       await interaction.editReply({ content: "This saved character is no longer available.", components: [] });
       return;
     }
+    await removeStoredAvatar(interaction.client, character.avatarEmojiId);
     const selection = avatarSelectionMessage(id, interaction.user.id, avatarUrls);
     await interaction.editReply({
       content: `Updated the avatar for ${character.name}. Choose another option below if you prefer one of these images.`,
@@ -416,9 +421,12 @@ async function saveNewCharacter(interaction, character) {
         : avatarSelection
           ? `Created ${character.name}. You can now chat with ${character.name} by using /character chat. Choose an avatar image below, or keep the first option.`
           : `${character.name} was saved, but I couldn't find a suitable picture. Please upload a picture manually using /character avatar: select your character and attach a picture with the image option. You can still chat with ${character.name} by using /character chat.`,
-      ...(character.originalCharacter
-        ? {}
-        : avatarSelection || { components: [avatarRetryRow(saved._id)] }),
+      ...(avatarSelection || {}),
+      components: [
+        ...(avatarSelection?.components
+          || (character.originalCharacter ? [] : [avatarRetryRow(saved._id)])),
+        voiceButtonRow(saved._id),
+      ],
       allowedMentions: { parse: [] },
     });
   } catch (error) {

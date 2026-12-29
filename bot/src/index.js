@@ -30,6 +30,14 @@ const {
   handleCharacterAvatarSelect,
   handleCharacterModal,
 } = require("./interactions/characterModal");
+const {
+  EDIT_PREFIX,
+  handleCharacterEditButton,
+  handleCharacterEditCommand,
+  handleCharacterEditModal,
+  handleCharacterListCommand,
+} = require("./interactions/characterEdit");
+const { removeStoredAvatar } = require("./discord/avatarStorage");
 const { buildCharacterInput } = require("./ai/characterInput");
 const { generateCharacterReply } = require("./ai/gemini");
 const { DEFAULT_AVATAR_URL } = require("./ai/characterAvatar");
@@ -178,6 +186,8 @@ client.on(Events.MessageCreate, lifecycle.handle(async (message) => {
       .setDescription("Manage your characters with these slash commands:")
       .addFields(
         { name: "/character create", value: "Create and save a character." },
+        { name: "/character list", value: "List your saved characters." },
+        { name: "/character edit", value: "Change a character's profile, speaking style, or greeting." },
         { name: "/character chat", value: "Start or continue a chat with one of your characters." },
         { name: "/character view", value: "View a saved character's details." },
         { name: "/character avatar", value: "Change a saved character's profile picture." },
@@ -401,6 +411,11 @@ client.on(Events.InteractionCreate, lifecycle.handle(async (interaction) => {
       return;
     }
 
+    if (interaction.isButton() && interaction.customId.startsWith(EDIT_PREFIX)) {
+      await handleCharacterEditButton(interaction);
+      return;
+    }
+
     if (
       interaction.isButton() &&
       interaction.customId.startsWith("character:delete:")
@@ -463,6 +478,7 @@ client.on(Events.InteractionCreate, lifecycle.handle(async (interaction) => {
           characterId,
           ownerUserId
         );
+        if (deleted) await removeStoredAvatar(client, character.avatarEmojiId);
 
         await interaction.editReply({
           content: deleted
@@ -486,7 +502,7 @@ client.on(Events.InteractionCreate, lifecycle.handle(async (interaction) => {
       interaction.isAutocomplete() &&
       interaction.commandName === "character" &&
       (
-        ["avatar", "chat", "delete", "view"].includes(interaction.options.getSubcommand())
+        ["avatar", "chat", "delete", "edit", "view"].includes(interaction.options.getSubcommand())
       )
     ) {
       const search = interaction.options.getFocused().toLowerCase();
@@ -514,7 +530,7 @@ client.on(Events.InteractionCreate, lifecycle.handle(async (interaction) => {
       const subcommand = interaction.options.getSubcommand();
 
 
-      // Handle the /character subcommands: create, chat, view, delete
+      // Handle the /character subcommands
       if (subcommand === "chat") {
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         if (!interaction.inGuild() || interaction.channel?.type !== ChannelType.GuildText) {
@@ -557,6 +573,16 @@ client.on(Events.InteractionCreate, lifecycle.handle(async (interaction) => {
 
       if (subcommand === "create") {
         await interaction.showModal(buildCharacterModal());
+        return;
+      }
+
+      if (subcommand === "list") {
+        await handleCharacterListCommand(interaction);
+        return;
+      }
+
+      if (subcommand === "edit") {
+        await handleCharacterEditCommand(interaction);
         return;
       }
 
@@ -644,14 +670,13 @@ client.on(Events.InteractionCreate, lifecycle.handle(async (interaction) => {
       }
     }
 
-    if (
-      interaction.isModalSubmit() &&
-      (
-        interaction.customId === "character:create" ||
-        interaction.customId.startsWith("character:create:details:")
-      )
-    ) {
+    if (interaction.isModalSubmit() && interaction.customId === "character:create") {
       await handleCharacterModal(interaction);
+      return;
+    }
+
+    if (interaction.isModalSubmit() && interaction.customId.startsWith(EDIT_PREFIX)) {
+      await handleCharacterEditModal(interaction);
     }
   } catch (error) {
     console.error("Character interaction failed:", error);

@@ -628,14 +628,17 @@ This section describes what is implemented in the repository today. The architec
 
 The bot registers a global `/character` command with these subcommands:
 
-- `/character create` opens a two-step form for a character's name, optional franchise/source, personality, backstory, speaking style, and greeting. The name is the only required field. Supplying the franchise/source helps Gemini identify the right character and find a matching avatar.
+- `/character create` opens a form for a character's name, optional franchise/source, personality, and backstory, plus a checkbox for original characters that skips the avatar search. The name is the only required field. Once the character is saved, a button opens a second form for its optional speaking style and greeting. Supplying the franchise/source helps Gemini identify the right character and find a matching avatar.
 - `/character list` privately lists the user's saved profiles, including their IDs. Each user can save up to 10 profiles.
-- `/character view` privately displays a profile when its ID belongs to the user.
-- `/character avatar` lets you upload an image or search for and choose a new profile picture for one of your saved characters.
+- `/character view` privately displays one of the user's saved profiles.
+- `/character edit` lets you choose an owned profile and change either its profile fields or its speaking style and greeting. The forms open with the saved values filled in.
+- `/character avatar` lets you upload an image (up to 10 MB) or search for and choose a new profile picture for one of your saved characters.
 - `/character delete` lets you choose an owned profile by name, then asks for confirmation before deleting it, its saved conversation history, and its Discord chat threads.
 - `!help` posts a quick guide to the character commands in a server channel.
 
 Character creation searches for and verifies up to 10 avatar images. If a `pfp` search finds no suitable image, it broadens the query to character portraits, artwork, and (for game characters) screenshots and gameplay images. The first verified result is used by default; an ephemeral image picker lets the user preview and choose another result, or request 10 different images. Follow-up searches request 50 results with SafeSearch disabled, sample across those results, and allow any image category when the character is identifiable; previously shown image URLs are excluded. Follow-up searches do not use the character-creation cooldown, although simultaneous lookups for the same user are still prevented. If lookup fails, the character is still saved and the avatar lookup can be retried. Each saved MongoDB document includes `ownerUserId`, the form fields, `avatarUrl`, `createdAt`, and `updatedAt`. MongoDB adds the document `_id`. Profiles are filtered by the invoking Discord user's ID for list and view operations.
+
+Uploaded avatars are resized to 128×128 and stored as emojis owned by the bot's Discord application, because links to Discord attachments expire. The bot removes the stored image when the avatar is replaced or the character is deleted. Discord allows 2,000 application emojis per bot. Avatars uploaded before this change were saved as expiring links and need to be uploaded again.
 
 The database defaults to `discord_friend`. Character profiles are stored in `characters`; conversations and message history are stored in `conversations`. The bot creates the indexes it needs during startup.
 
@@ -695,8 +698,8 @@ Register the global slash command with `npm run deploy:commands` when first
 setting up the bot or whenever its command definition changes. Then `npm start`
 connects to MongoDB and logs the bot in; it does not register commands.
 Leave the process running while testing. Press **Ctrl+C** to stop it. Try
-`/character create`, then `/character list`, `/character view`, and
-`/character delete` in a server where the bot is installed.
+`/character create`, then `/character list`, `/character view`,
+`/character edit`, and `/character delete` in a server where the bot is installed.
 
 ### Inspecting Data in VS Code
 
@@ -711,7 +714,6 @@ Install the MongoDB for VS Code extension, choose **Add Connection**, and connec
 
 ### Current Limitations
 
-- Profiles cannot yet be edited through Discord commands.
 - The bot uses recent conversation history, but does not implement a separate long-term memory or semantic retrieval system.
 - Automated tests and continuous deployment are not configured. The deployment instructions below describe a manual hosted setup; validate it in a private test server before broader use.
 
@@ -831,16 +833,17 @@ commands does not automatically install the bot into a server.
 In a regular server text channel:
 
 1. Run `/character create`.
-2. Enter the name and any optional character details, then click **Continue** for the remaining fields.
+2. Enter the name and any optional character details. After it saves, click **Set speaking style and greeting** if you want to add those.
 3. Run `/character chat` and select the saved character.
 4. Open the private thread created by the bot.
 5. Send a message inside that thread.
 
 The bot creates or reuses its webhook in the parent text channel.
 Character greetings and replies use the character's saved name and avatar. If
-you leave the greeting blank, the bot generates a short greeting from the
-character's franchise/source, personality, backstory, and speaking style when
-their first chat opens. A greeting you enter yourself is used as-is.
+you don't set a greeting, the bot generates a short one from the character's
+profile. You can replace it with `/character edit`, or clear it to have a new
+one generated when the next new chat opens. A greeting you enter yourself is
+used as-is.
 
 Characters can also send one occasional, low-pressure check-in in their
 existing private thread after a random 1–24 hours without user activity. A

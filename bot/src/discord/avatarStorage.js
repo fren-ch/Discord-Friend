@@ -1,6 +1,6 @@
 const { randomBytes } = require("node:crypto");
 const sharp = require("sharp");
-const { downloadImage } = require("../ai/avatarCrop");
+const { cropUploadedAvatar, downloadImage } = require("../ai/avatarCrop");
 const { updateCharacterEmoji } = require("../database/characters");
 
 // Discord signs attachment links and they expire. Emoji links do not,
@@ -64,7 +64,10 @@ async function ensureCharacterEmoji(client, character) {
   const sourceUrl = character.avatarUrl;
   if (!sourceUrl || getCharacterEmoji(character) || unusablePictures.has(sourceUrl)) return character;
   try {
-    const stored = await storeAvatar(client, await downloadImage({ url: sourceUrl }));
+    // The emoji is small, so show the face when one can be found.
+    const source = { url: sourceUrl };
+    const stored = await storeAvatar(client,
+      await cropUploadedAvatar(source, character) || await downloadImage(source));
     const chatEmoji = { id: stored.emojiId, animated: stored.url.includes(".gif"), sourceUrl };
     if (!await updateCharacterEmoji(character._id, character.ownerUserId, chatEmoji)) {
       await removeStoredAvatar(client, stored.emojiId);

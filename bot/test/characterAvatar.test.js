@@ -4,7 +4,12 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-function setup(answers) {
+const IMG = "https://imgs.search.brave.com/";
+const JOKER = '{"name":"Joker","work":"Persona 5"}';
+const character = { name: "Jokr", franchise: "Persona 5" };
+
+// Each search returns its own images unless `results` supplies them.
+function setup(answers, results) {
   const calls = [];
   const searches = [];
   const thumbnails = [];
@@ -25,22 +30,15 @@ function setup(answers) {
     },
     process: { env: { GEMINI_API_KEY: "test", BRAVE_SEARCH_API_KEY: "test" } },
     console: { log() {}, warn() {}, info() {} },
+    setTimeout: run => setImmediate(run),
     URL, URLSearchParams, AbortSignal, Buffer,
     async fetch(url) {
       if (new URL(url).hostname === "api.search.brave.com") {
         searches.push(new URL(url));
         return { ok: true, async json() {
-          const query = searches.at(-1).searchParams.get("q");
-          return { results: Array.from({
-            length: Number(searches.at(-1).searchParams.get("count")),
-          }, (_, i) => ({
-            thumbnail: {
-              src: `https://imgs.search.brave.com/${
-                query.includes("alternative")
-                  ? (i === 0 ? 1 : i + 10)
-                  : query.endsWith("pfp") ? i + 1 : i + 101
-              }`,
-            },
+          const search = searches.length;
+          return { results: results || Array.from({ length: 50 }, (_, i) => ({
+            thumbnail: { src: `${IMG}${search}-${i + 1}` },
           })) };
         } };
       }
@@ -56,114 +54,105 @@ function setup(answers) {
   return { ...context.module.exports, calls, searches, thumbnails };
 }
 
-const character = { name: "Spunkbob", franchise: "Spongebob" };
 
-test("verifies and returns up to ten images from the pfp search", async () => {
-  const bot = setup(["SpongeBob SquarePants from SpongeBob SquarePants pfp", "1, 10"]);
-  assert.equal(
-    (await bot.findCharacterAvatars(character)).join(","),
-    "https://imgs.search.brave.com/1,https://imgs.search.brave.com/10"
-  );
+test("searches with the corrected name and returns the chosen images best first", async () => {
+  const bot = setup([JOKER, "7, 2, 16, 1, 3"]);
+  const urls = await bot.findCharacterAvatars(character);
+  assert.equal(urls.join(","), [7, 2, 16, 1, 3].map(n => `${IMG}1-${n}`).join(","));
   assert.equal(bot.searches.length, 1);
-  assert.equal(bot.searches[0].searchParams.get("q"), "SpongeBob SquarePants from SpongeBob SquarePants pfp");
-  assert.equal(bot.searches[0].searchParams.get("count"), "10");
+  assert.equal(bot.searches[0].searchParams.get("q"), "Joker Persona 5 profile picture");
   assert.equal(bot.searches[0].searchParams.get("safesearch"), "strict");
-  assert.equal(bot.searches[0].searchParams.get("spellcheck"), "true");
-  assert.equal(bot.calls.length, 2);
-  assert.equal(bot.thumbnails.length, 10);
-  assert.match(bot.calls[1].system_instruction, /gameplay images/i);
-  assert.equal(bot.calls[1].input.filter((part) => part.type === "image").length, 10);
+  assert.equal(bot.calls[1].input.filter(part => part.type === "image").length, 16);
 });
 
-test("broadens the search to artwork and screenshots when pfp yields no acceptable image", async () => {
-  const bot = setup([
-    "Joker from Persona 5 pfp",
-    "none",
-    "Joker from Persona 5 character portrait game screenshot",
-    "1, 10",
+test("never offers more than ten images", async () => {
+  const bot = setup([JOKER, "1,2,3,4,5,6,7,8,9,10,11,12"]);
+  assert.equal((await bot.findCharacterAvatars(character)).length, 10);
+});
+
+test("searches as typed when the name lookup fails or is unreadable", async () => {
+  for (const answer of [new Error("Overloaded"), "no idea"]) {
+    const bot = setup([answer, "1,2,3,4,5"]);
+    await bot.findCharacterAvatars(character);
+    assert.equal(bot.searches[0].searchParams.get("q"), "Jokr Persona 5 profile picture");
+  }
+});
+
+test("a character without a known franchise is still searched for", async () => {
+  const bot = setup(['{"name":"Miku","work":""}', "1,2,3,4,5"]);
+  await bot.findCharacterAvatars({ name: "Miku" });
+  assert.equal(bot.searches[0].searchParams.get("q"), "Miku profile picture");
+});
+
+test("skips unusable images and leaves doubtful ones for last", async () => {
+  const image = (id, extra) => ({ thumbnail: { src: IMG + id, width: 500, height: 500 }, ...extra });
+  const bot = setup([JOKER, "1,2,3", "none"], [
+    image("unsure", { confidence: "low" }),
+    image("tiny", { properties: { width: 90, height: 90 } }),
+    image("banner", { properties: { width: 3000, height: 500 } }),
+    image("wide", { properties: { width: 1920, height: 1080 } }),
+    image("good", { confidence: "high", properties: { url: "https://a.test/1.png" } }),
+    image("copy", { confidence: "high", properties: { url: "https://a.test/1.png" } }),
+    { thumbnail: { src: "https://elsewhere.test/x.png" } },
+    { thumbnail: null },
   ]);
-  assert.equal(
-    (await bot.findCharacterAvatars({ name: "Joker", franchise: "Persona 5" })).join(","),
-    "https://imgs.search.brave.com/101,https://imgs.search.brave.com/110"
+  const urls = await bot.findCharacterAvatars(character);
+  assert.equal(urls.join(","), ["good", "wide", "unsure"].map(id => IMG + id).join(","));
+});
+
+test("a thin first search is topped up by a second one", async () => {
+  const bot = setup([JOKER, "1, 2", "3"]);
+  const urls = await bot.findCharacterAvatars(character);
+  assert.equal(urls.join(","), `${IMG}1-1,${IMG}1-2,${IMG}2-3`);
+  assert.equal(bot.searches[1].searchParams.get("q"), "Joker Persona 5 official art portrait");
+});
+
+test("an error in the second search keeps the first results", async () => {
+  const bot = setup([JOKER, "1", new Error("Service unavailable")]);
+  assert.equal((await bot.findCharacterAvatars(character)).join(","), `${IMG}1-1`);
+});
+
+test("fails when neither search has a suitable image, remembering all that were checked", async () => {
+  const bot = setup([JOKER, "none", "none"]);
+  const checked = [];
+  await assert.rejects(
+    bot.findCharacterAvatars(character, [], async urls => { checked.push(...urls); }),
+    { name: "AvatarLookupError" }
   );
-  assert.equal(bot.searches.length, 2);
-  assert.match(bot.searches[1].searchParams.get("q"), /screenshot/);
-  assert.match(bot.calls[2].system_instruction, /video game character/i);
+  assert.equal(checked.length, 32);
 });
 
-test("fails when neither the pfp nor expanded search has a suitable image", async () => {
-  const bot = setup([
-    "SpongeBob from SpongeBob SquarePants pfp",
-    "none",
-    "SpongeBob from SpongeBob SquarePants character portrait artwork",
-    "none",
-  ]);
-  await assert.rejects(bot.findCharacterAvatars(character), { name: "AvatarLookupError" });
-  assert.equal(bot.calls.length, 4);
-});
-
-test("follow-up searches filter out image URLs already shown", async () => {
-  const bot = setup([
-    "Joker from Persona 5 pfp",
-    "1, 2",
-    "Joker from Persona 5 alternative artwork",
-    "1, 3",
-  ]);
-  const firstBatch = await bot.findCharacterAvatars({ name: "Joker", franchise: "Persona 5" });
-  const nextBatch = await bot.findCharacterAvatars(
-    { name: "Joker", franchise: "Persona 5" },
-    firstBatch
-  );
-  assert.equal(firstBatch.join(","), "https://imgs.search.brave.com/1,https://imgs.search.brave.com/2");
-  assert.equal(nextBatch.join(","), "https://imgs.search.brave.com/11,https://imgs.search.brave.com/21");
-  assert.match(bot.calls[2].system_instruction, /follow-up search/i);
-  assert.match(bot.calls[2].system_instruction, /do not require a pfp.*any fixed category/i);
-  assert.match(bot.calls[3].system_instruction, /prefer a varied spread across distinct images/i);
-  assert.match(bot.calls[3].system_instruction, /merchandise, logos, or multi-character images/i);
-  assert.match(bot.searches[1].searchParams.get("q"), /alternative/);
-  assert.equal(bot.searches[1].searchParams.get("count"), "50");
-  assert.equal(bot.searches[1].searchParams.get("safesearch"), "off");
-  assert.equal(bot.thumbnails.length, 20);
-});
-
-test("does not broaden the search after a verification service error", async () => {
+test("a service error while checking stops the lookup but remembers the images", async () => {
   const error = new Error("Unauthorized");
-  const bot = setup(["SpongeBob from SpongeBob SquarePants pfp", error]);
-  await assert.rejects(bot.findCharacterAvatars(character), (failure) => failure.cause === error);
-  assert.equal(bot.calls.length, 2);
+  const bot = setup([JOKER, error]);
+  const checked = [];
+  await assert.rejects(
+    bot.findCharacterAvatars(character, [], async urls => { checked.push(...urls); }),
+    failure => failure.cause === error
+  );
   assert.equal(bot.searches.length, 1);
-  assert.equal(bot.thumbnails.length, 10);
+  assert.equal(checked.length, 16);
 });
 
-test("remembers rejected images and excludes them before downloading on retry", async () => {
-  const bot = setup([
-    "Joker from Persona 5 pfp", "none",
-    "Joker from Persona 5 character portrait artwork", "none",
-    "Joker from Persona 5 alternative artwork", "1",
-  ]);
-  const checked = [];
-  const remember = async urls => { checked.push(...urls); };
-  await assert.rejects(bot.findCharacterAvatars(character, [], remember), { name: "AvatarLookupError" });
-  assert.equal(checked.length, 20);
-  const oldUrls = [...checked];
-  const retryStart = bot.thumbnails.length;
-  const selected = await bot.findCharacterAvatars(character, oldUrls, remember);
-  assert.ok(selected.length > 0);
-  assert.ok(bot.thumbnails.slice(retryStart).every(url => !oldUrls.includes(url)));
-  assert.equal(checked.length, 30);
+test("later lookups change the search and skip images already checked", async () => {
+  const bot = setup([JOKER, "1,2,3,4,5"]);
+  const excluded = Array.from({ length: 16 }, (_, i) => `${IMG}1-${i + 1}`);
+  const urls = await bot.findCharacterAvatars(character, excluded);
+  assert.equal(bot.searches[0].searchParams.get("q"), "Joker Persona 5 official art portrait");
+  assert.equal(urls[0], `${IMG}1-17`);
+  assert.ok(bot.thumbnails.every(url => !excluded.includes(url)));
 });
 
-test("records checked candidates even if Gemini verification fails", async () => {
-  const bot = setup(["Joker from Persona 5 pfp", new Error("Service unavailable")]);
-  const checked = [];
-  await assert.rejects(bot.findCharacterAvatars(character, [], async urls => checked.push(...urls)));
-  assert.equal(checked.length, 10);
+test("the user's own words go into the search and the check", async () => {
+  const bot = setup([JOKER, "1,2,3,4,5"]);
+  await bot.findCharacterAvatars(character, [], undefined, " smiling,  no mask ");
+  assert.equal(bot.searches[0].searchParams.get("q"), "Joker Persona 5 smiling, no mask art");
+  assert.equal(JSON.parse(bot.calls[1].input[0].text).request, "smiling, no mask");
 });
 
-test("does not verify anything when all returned images were checked already", async () => {
-  const bot = setup(["Joker from Persona 5 alternative artwork"]);
-  const excluded = Array.from({ length: 60 }, (_, i) => `https://imgs.search.brave.com/${i}`);
-  await assert.rejects(bot.findCharacterAvatars(character, excluded), { name: "AvatarLookupError" });
-  assert.equal(bot.thumbnails.length, 0);
-  assert.equal(bot.calls.length, 1);
+test("a brief Gemini overload does not fail the lookup", async () => {
+  const overloaded = Object.assign(new Error("High demand"), { status: 503 });
+  const bot = setup([overloaded, JOKER, overloaded, overloaded, "1,2,3,4,5"]);
+  assert.equal((await bot.findCharacterAvatars(character)).length, 5);
+  assert.equal(bot.searches.length, 1);
 });

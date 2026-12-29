@@ -14,6 +14,7 @@ const { DEFAULT_AVATAR_URL } = require("../ai/characterAvatar");
 const { buildCharacterModal } = require("../commands/character");
 const { getCharacterById, getCharactersByOwner, getUserSettings } = require("../database/characters");
 const { ChatSetupError, directChatKey, openDirectChat } = require("../discord/directChat");
+const { openServerChat } = require("../discord/serverChat");
 const { askToDeleteCharacter } = require("./characterDelete");
 const { handleCharacterEdit } = require("./characterEdit");
 const { handleCharacterAvatar } = require("./characterModal");
@@ -36,15 +37,15 @@ function isChattingWith(settings, character) {
   return settings?.activeDirectChat === directChatKey(character.ownerUserId, character._id);
 }
 
-async function homeView(userId) {
+async function homeView(userId, inServer = false) {
   const characters = await getCharactersByOwner(userId);
   const settings = await getUserSettings(userId);
-  const active = characters.find((character) => isChattingWith(settings, character));
+  const active = !inServer && characters.find((character) => isChattingWith(settings, character));
 
   const embed = new EmbedBuilder().setTitle("Your characters").setDescription(
     active ? `You're chatting with **${escapeMarkdown(active.name)}**. Pick a character to switch or make changes.`
       : characters.length ? "Pick a character to start chatting."
-        : "Create your first character, then chat with them in direct messages."
+        : "Create your first character, then chat with them in a private thread."
   );
   const components = [];
   if (characters.length) {
@@ -66,7 +67,7 @@ async function homeView(userId) {
   return { embeds: [embed], components, allowedMentions: { parse: [] } };
 }
 
-function characterView(character, active) {
+function characterView(character, active, inServer) {
   const id = character._id;
   const embed = new EmbedBuilder()
     .setTitle(character.name)
@@ -82,12 +83,15 @@ function characterView(character, active) {
     embeds: [embed],
     components: [
       new ActionRowBuilder().addComponents(
-        button(`chat:${id}`, active ? "Chatting now" : "Chat", ButtonStyle.Primary).setDisabled(active),
+        inServer
+          ? button(`chat:${id}`, "Chat", ButtonStyle.Primary)
+          : button(`dm:${id}`, active ? "Chatting now" : "Chat here", ButtonStyle.Primary).setDisabled(active),
         button(`edit:${id}`, "Edit"),
         button(`search:${id}`, "Find a picture"),
         button(`upload:${id}`, "Upload a picture")
       ),
       new ActionRowBuilder().addComponents(
+        ...(inServer ? [button(`dm:${id}`, "Chat in DMs")] : []),
         button(`memories:${id}`, "Memories"),
         button(`delete:${id}`, "Delete", ButtonStyle.Danger),
         button("home", "Back")
@@ -107,7 +111,7 @@ function uploadModal(id) {
       .setFileUploadComponent(new FileUploadBuilder().setCustomId("image").setMaxValues(1)));
 }
 
-async function startChat(interaction, id) {
+async function startChat(interaction, id, direct) {
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   const userId = interaction.user.id;
   const character = await getCharacterById(id, userId);
@@ -121,6 +125,15 @@ async function startChat(interaction, id) {
   }
   opening.add(userId);
   try {
+    if (!direct) {
+      const { thread, resumed } = await openServerChat(interaction, character);
+      await interaction.editReply({
+        content: `${resumed ? "Continue your chat" : "Your chat is ready"} with ${escapeMarkdown(character.name)}: <#${thread.id}>\n` +
+          "-# Other members can't see this thread, but the server's owner, admins, and anyone who manages threads can. For a chat they can't open, use **Chat in DMs** in `/menu`.",
+        allowedMentions: { parse: [] },
+      });
+      return;
+    }
     const channel = await openDirectChat(interaction.client, interaction.user, character);
     if (interaction.inGuild()) {
       await interaction.editReply(
@@ -142,7 +155,7 @@ async function startChat(interaction, id) {
 // In a server only the user sees the menu. In direct messages it stays.
 async function handleMenuCommand(interaction) {
   await interaction.deferReply(interaction.inGuild() ? { flags: MessageFlags.Ephemeral } : {});
-  await interaction.editReply(await homeView(interaction.user.id));
+  await interaction.editReply(await homeView(interaction.user.id, interaction.inGuild()));
 }
 
 async function handleMenuComponent(interaction) {
@@ -153,21 +166,23 @@ async function handleMenuComponent(interaction) {
       return handleMenuCommand(interaction);
     case "home":
       await interaction.deferUpdate();
-      return interaction.editReply(await homeView(interaction.user.id));
+      return interaction.editReply(await homeView(interaction.user.id, interaction.inGuild()));
     case "pick": {
       await interaction.deferUpdate();
       const character = await getCharacterById(id, interaction.user.id);
       const settings = await getUserSettings(interaction.user.id);
       return interaction.editReply(character
-        ? characterView(character, isChattingWith(settings, character))
-        : await homeView(interaction.user.id));
+        ? characterView(character, isChattingWith(settings, character), interaction.inGuild())
+        : await homeView(interaction.user.id, interaction.inGuild()));
     }
     case "create":
       return interaction.showModal(buildCharacterModal());
     case "upload":
       return interaction.showModal(uploadModal(id));
     case "chat":
-      return startChat(interaction, id);
+      return startChat(interaction, id, !interaction.inGuild());
+    case "dm":
+      return startChat(interaction, id, true);
     case "edit":
       return handleCharacterEdit(interaction, id);
     case "search":

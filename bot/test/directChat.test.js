@@ -18,6 +18,9 @@ const fakes = {
   } },
   "@google/genai": { GoogleGenAI: class {
     interactions = { create: async (params) => {
+      if (/Locate the main subject's face/.test(params.system_instruction)) {
+        return { output_text: '{"face_box":[100,100,500,500]}' };
+      }
       prompts.push(params);
       return { output_text: answer };
     } };

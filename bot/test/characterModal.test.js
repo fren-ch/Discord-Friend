@@ -20,6 +20,7 @@ function setup({
   const stored = [];
   const removed = [];
   const lookups = [];
+  const searchedWords = [];
   let avatarCalls = 0;
   let released = 0;
   const activeLookups = new Set();
@@ -34,6 +35,9 @@ function setup({
     setMinValues(value) { this.minValues = value; return this; }
     setMaxValues(value) { this.maxValues = value; return this; }
     setDisabled(value) { this.disabled = value; return this; }
+    setTitle(value) { this.title = value; return this; }
+    setMaxLength(value) { this.maxLength = value; return this; }
+    setRequired(value) { this.required = value; return this; }
     addOptions(options) { this.options = options; return this; }
   }
   const context = {
@@ -43,7 +47,8 @@ function setup({
       if (name === "node:crypto") return require(name);
       if (name === "discord.js") return {
         ActionRowBuilder: Builder, ButtonBuilder: Builder,
-        StringSelectMenuBuilder: Builder,
+        StringSelectMenuBuilder: Builder, ModalBuilder: Builder,
+        TextInputBuilder: Builder, TextInputStyle: { Short: 1 },
         ButtonStyle: { Primary: 1, Secondary: 2 }, MessageFlags: { Ephemeral: 64 },
       };
       if (name === "../database/characters") return {
@@ -83,7 +88,8 @@ function setup({
         async downloadImage() { return "original-pixels"; },
       };
       if (name === "../ai/characterAvatar") return {
-        async findCharacterAvatars(character, excludedUrls, onImagesChecked) {
+        async findCharacterAvatars(character, excludedUrls, onImagesChecked, words) {
+          searchedWords.push(words);
           lookups.push([...(excludedUrls || [])]);
           const callIndex = avatarCalls++;
           if (avatarGate && callIndex > 0) await avatarGate;
@@ -123,7 +129,7 @@ function setup({
     },
   };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../src/interactions/characterModal.js"), "utf8"), context);
-  return { ...context.module.exports, saved, updated, stored, removed, lookups, released: () => released };
+  return { ...context.module.exports, saved, updated, stored, removed, lookups, searchedWords, released: () => released };
 }
 
 function interaction(backstory = "") {
@@ -445,4 +451,26 @@ test("database failures still report that saving failed", async () => {
   assert.equal(bot.saved.length, 0);
   assert.match(form.replies[0].content, /couldn't save/);
   assert.equal(bot.released(), 1);
+});
+
+test("a described picture is searched for, and asking for more keeps the description", async () => {
+  const bot = setup();
+  const form = interaction();
+  await bot.handleCharacterModal(form);
+  const button = interaction();
+  button.customId = form.replies[0].components[1].components[1].customId;
+  let modal;
+  button.showModal = async value => { modal = value; };
+  await bot.handleDescribePictureButton(button);
+
+  const submit = interaction();
+  submit.customId = modal.customId;
+  submit.fields = { getTextInputValue: () => " smiling " };
+  await bot.handleDescribePictureModal(submit);
+  assert.equal(bot.updated.length, 0);
+
+  const more = interaction();
+  more.customId = submit.replies[0].components[1].components[0].customId;
+  await bot.handleCharacterAvatarMore(more);
+  assert.deepEqual(bot.searchedWords, ["", "smiling", "smiling"]);
 });

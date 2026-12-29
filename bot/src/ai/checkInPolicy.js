@@ -1,9 +1,27 @@
-// Timing uses explicit profile traits and recent user requests, without another API call.
+// Local rules around proactive messages. The model decides whether, when, and
+// what to send (see decideCheckIn in gemini.js); this file decides when it is
+// worth asking the model at all, and which hours are off limits.
+//
+// minMinutes/maxMinutes: how long after the user goes quiet to take a first look.
+// followUpMinutes: shortest gap after a check-in that got no answer.
 const POLICIES = {
-  normal: { minMinutes: 60, maxMinutes: 1440 },
-  needy: { minMinutes: 15, maxMinutes: 60 },
-  obsessive: { minMinutes: 10, maxMinutes: 30 },
+  normal: { minMinutes: 20, maxMinutes: 45, followUpMinutes: 12 * 60 },
+  needy: { minMinutes: 10, maxMinutes: 25, followUpMinutes: 6 * 60 },
+  obsessive: { minMinutes: 10, maxMinutes: 20, followUpMinutes: 4 * 60 },
 };
+
+// Check-ins in a row without a reply before the character goes quiet.
+const MAX_UNANSWERED_CHECK_INS = 2;
+// Model decisions per silence. Both limits reset when the user sends a message.
+const MAX_CHECK_IN_DECISIONS = 6;
+
+const MINUTE_MS = 60000;
+const MIN_WAIT_MINUTES = 30;
+const MAX_WAIT_MINUTES = 7 * 24 * 60;
+const DEFAULT_QUIET_START = 22;
+const DEFAULT_QUIET_END = 8;
+const ACTIVITY_WINDOW_MINUTES = 90;
+const RECENT_ACTIVITY_MESSAGES = 30;
 
 function attachmentStyle(text) {
   const sentences = String(text || "").toLowerCase().split(/[.!?;\n]+/);
@@ -35,12 +53,98 @@ function getCheckInPolicy(character = {}, history = []) {
   return { style, ...POLICIES[style] };
 }
 
-function getNextCheckInAt(from = new Date(), character = {}, history = []) {
+// Returns the canonical IANA name, or null when the zone is not recognized.
+function normalizeTimeZone(timeZone) {
+  try {
+    return new Intl.DateTimeFormat("en-US", { timeZone: String(timeZone).trim() })
+      .resolvedOptions().timeZone;
+  } catch {
+    return null;
+  }
+}
+
+function getQuietHours(settings) {
+  return {
+    start: settings?.quietStart ?? DEFAULT_QUIET_START,
+    end: settings?.quietEnd ?? DEFAULT_QUIET_END,
+  };
+}
+
+function minuteOfDay(date) {
+  return date.getUTCHours() * 60 + date.getUTCMinutes();
+}
+
+// Times of day (UTC) at which the user is known to have been around.
+function getActivityMinutes(history, alsoActiveAt) {
+  return [
+    ...history.filter((message) => message.role === "user")
+      .slice(-RECENT_ACTIVITY_MESSAGES).map((message) => message.createdAt),
+    alsoActiveAt,
+  ].filter(Boolean).map((value) => new Date(value))
+    .filter((date) => !Number.isNaN(date.getTime())).map(minuteOfDay);
+}
+
+function canMessageAt(date, settings, activityMinutes) {
+  const timeZone = settings?.timeZone;
+  if (timeZone) {
+    const { start, end } = getQuietHours(settings);
+    if (start === end) return true;
+    const hour = Number(new Intl.DateTimeFormat("en-US", {
+      timeZone, hour: "2-digit", hourCycle: "h23",
+    }).format(date));
+    return start < end ? hour < start || hour >= end : hour >= end && hour < start;
+  }
+  // Discord does not share time zones. Until the user sets one, stay close to
+  // times of day when they have written before instead of guessing the night.
+  const minute = minuteOfDay(date);
+  return activityMinutes.some((active) => {
+    const gap = Math.abs(minute - active);
+    return Math.min(gap, 1440 - gap) <= ACTIVITY_WINDOW_MINUTES;
+  });
+}
+
+// First moment at or after `from` when the user may be messaged, or null.
+function nextAllowedTime(from, settings, history = [], alsoActiveAt = null) {
+  const activity = getActivityMinutes(history, alsoActiveAt);
+  if (canMessageAt(from, settings, activity)) return from;
+  const stepMs = 5 * MINUTE_MS;
+  const base = Math.floor(from.getTime() / stepMs) * stepMs;
+  // Slightly over a day, so daylight saving changes cannot hide the opening.
+  for (let step = 1; step <= 26 * 12; step++) {
+    const opening = new Date(base + step * stepMs);
+    if (!canMessageAt(opening, settings, activity)) continue;
+    // Avoid messaging at the exact minute that quiet hours end.
+    const varied = new Date(opening.getTime() + Math.floor(Math.random() * 45 * MINUTE_MS));
+    return canMessageAt(varied, settings, activity) ? varied : opening;
+  }
+  return null;
+}
+
+// When to first consider a check-in after the user was active at `from`.
+function getNextCheckInAt(from = new Date(), character = {}, history = [], settings = null) {
+  if (settings?.checkInsEnabled === false) return null;
   const latestUserMessage = history.filter((message) => message.role === "user").at(-1);
   if (shouldPauseCheckIns(latestUserMessage?.content)) return null;
   const { minMinutes, maxMinutes } = getCheckInPolicy(character, history);
-  const delay = minMinutes * 60000 + Math.floor(Math.random() * ((maxMinutes - minMinutes) * 60000 + 1));
-  return new Date(from.getTime() + delay);
+  const delay = minMinutes * MINUTE_MS +
+    Math.floor(Math.random() * ((maxMinutes - minMinutes) * MINUTE_MS + 1));
+  return nextAllowedTime(new Date(from.getTime() + delay), settings, history, from);
+}
+
+// When to look again after the model chose to wait. The shortest wait doubles
+// with every decision, so the few decisions allowed spread over many hours.
+function getReconsiderAt(now, waitMinutes, decisionsUsed, settings, history = [], alsoActiveAt = null) {
+  if (decisionsUsed >= MAX_CHECK_IN_DECISIONS) return null;
+  const shortest = MIN_WAIT_MINUTES * 2 ** Math.max(0, decisionsUsed - 1);
+  const minutes = Math.min(MAX_WAIT_MINUTES, Math.max(shortest, waitMinutes));
+  return nextAllowedTime(new Date(now.getTime() + minutes * MINUTE_MS), settings, history, alsoActiveAt);
+}
+
+// When to consider a follow-up to a check-in that was just sent, or null.
+function getFollowUpAt(now, unansweredCount, decisionsUsed, character, settings, history = [], alsoActiveAt = null) {
+  if (unansweredCount >= MAX_UNANSWERED_CHECK_INS || decisionsUsed >= MAX_CHECK_IN_DECISIONS) return null;
+  const { followUpMinutes } = getCheckInPolicy(character, history);
+  return nextAllowedTime(new Date(now.getTime() + followUpMinutes * MINUTE_MS), settings, history, alsoActiveAt);
 }
 
 function shouldPauseCheckIns(content) {
@@ -49,4 +153,17 @@ function shouldPauseCheckIns(content) {
   return /\b(stop|pause|leave me alone|give me (some )?space|do not (message|contact|check)|don't (message|contact|check)|no more (messages|check.ins)|take a break)\b/.test(text);
 }
 
-module.exports = { getCheckInPolicy, getNextCheckInAt, shouldPauseCheckIns };
+module.exports = {
+  MAX_CHECK_IN_DECISIONS,
+  MAX_UNANSWERED_CHECK_INS,
+  MAX_WAIT_MINUTES,
+  canMessageAt,
+  getCheckInPolicy,
+  getFollowUpAt,
+  getNextCheckInAt,
+  getQuietHours,
+  getReconsiderAt,
+  nextAllowedTime,
+  normalizeTimeZone,
+  shouldPauseCheckIns,
+};

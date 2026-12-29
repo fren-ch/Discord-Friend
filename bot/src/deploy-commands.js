@@ -74,6 +74,36 @@ const characterCommand = new SlashCommandBuilder()
   )
   .addSubcommand((subcommand) =>
     subcommand
+      .setName("checkins")
+      .setDescription("Choose if and when your characters may message you first")
+      .addBooleanOption((option) =>
+        option
+          .setName("enabled")
+          .setDescription("Let characters message you first")
+      )
+      .addStringOption((option) =>
+        option
+          .setName("timezone")
+          .setDescription("Your time zone, for example Europe/Paris")
+          .setAutocomplete(true)
+      )
+      .addIntegerOption((option) =>
+        option
+          .setName("quiet-start")
+          .setDescription("Hour when quiet time starts, 0 to 23")
+          .setMinValue(0)
+          .setMaxValue(23)
+      )
+      .addIntegerOption((option) =>
+        option
+          .setName("quiet-end")
+          .setDescription("Hour when quiet time ends, 0 to 23")
+          .setMinValue(0)
+          .setMaxValue(23)
+      )
+  )
+  .addSubcommand((subcommand) =>
+    subcommand
       .setName("delete")
       .setDescription("Delete one of your characters")
       .addStringOption((option) =>

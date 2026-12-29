@@ -842,12 +842,25 @@ you leave the greeting blank, the bot generates a short greeting from the
 character's franchise/source, personality, backstory, and speaking style when
 their first chat opens. A greeting you enter yourself is used as-is.
 
-Characters can also send one occasional, low-pressure check-in in their
-existing private thread after a random 1–24 hours without user activity. A
-character waits for the user to reply before sending another check-in. The
-feature is enabled by default; set `CHECK_INS_ENABLED` to `false` in
-`bot/src/discord/checkIns.js` to turn off all automatic check-ins. Existing
-conversations receive a check-in schedule after the user next sends a message.
+Characters can also message first in their existing private thread. After the
+user goes quiet, the character looks at the recent conversation, its own
+personality, and the user's local time, then either writes, picks a later
+moment (for example, after an exam the user mentioned), or stays silent.
+
+- **Settings:** `/character checkins` turns this on or off for all of a user's
+  characters and sets a time zone and quiet hours (22:00 to 08:00 by default).
+  Without a time zone, characters only write near times of day when the user has
+  written before. Telling a character to stop also pauses it until the next
+  message.
+- **Limits:** After 2 unanswered messages in a chat, the character waits for a
+  reply. Each silence uses at most 6 decisions (one model request each, plus one
+  retry if a draft repeats an earlier message). Quiet hours use none. The limits
+  are in `bot/src/ai/checkInPolicy.js`.
+- **For the bot owner:** Set `CHECK_INS_ENABLED` to `false` in
+  `bot/src/discord/checkIns.js` to turn this off for everyone. Run
+  `npm run deploy:commands` once to register `/character checkins`.
+
+Existing conversations receive a schedule after the user next sends a message.
 
 No manual webhook setup is required from server owners.
 

@@ -146,7 +146,7 @@ test("later lookups change the search and skip images already checked", async ()
 test("the user's own words go into the search and the check", async () => {
   const bot = setup([JOKER, "1,2,3,4,5"]);
   await bot.findCharacterAvatars(character, [], undefined, " smiling,  no mask ");
-  assert.equal(bot.searches[0].searchParams.get("q"), "Joker Persona 5 smiling, no mask");
+  assert.equal(bot.searches[0].searchParams.get("q"), "Joker Persona 5 smiling, no mask art");
   assert.equal(JSON.parse(bot.calls[1].input[0].text).request, "smiling, no mask");
 });
 

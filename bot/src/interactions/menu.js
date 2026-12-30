@@ -10,6 +10,7 @@ const {
   StringSelectMenuBuilder,
   escapeMarkdown,
 } = require("discord.js");
+const { logError } = require("../logging");
 const { DEFAULT_AVATAR_URL } = require("../ai/characterAvatar");
 const { buildCharacterModal } = require("../commands/character");
 const { getCharacterById, getCharactersByOwner, getUserSettings } = require("../database/characters");
@@ -143,7 +144,7 @@ async function startChat(interaction, id, direct) {
       await interaction.deleteReply();
     }
   } catch (error) {
-    if (!(error instanceof ChatSetupError)) console.error("Chat setup failed:", error);
+    if (!(error instanceof ChatSetupError)) logError("Chat setup failed:", error);
     await interaction.editReply(error instanceof ChatSetupError
       ? error.message
       : "I couldn't finish opening your chat. Please try again.");

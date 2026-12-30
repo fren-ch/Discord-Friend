@@ -125,6 +125,7 @@ function setup({
           };
         },
       };
+      if (name === "../logging") return require("../src/logging");
       throw new Error(`Unexpected import: ${name}`);
     },
   };

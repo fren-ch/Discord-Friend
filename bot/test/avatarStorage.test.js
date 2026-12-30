@@ -56,3 +56,12 @@ test("failing to remove an old image is not fatal, and search avatars have none"
   await removeStoredAvatar(client, "7");
   assert.equal(calls, 1);
 });
+
+test("only common picture formats are decoded", async () => {
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>');
+  await assert.rejects(prepareAvatarImage(svg), /unsupported image format/);
+  for (const format of ["jpeg", "png", "gif", "webp"]) {
+    const image = await sharp(noise(200, 200), { raw: { width: 200, height: 200, channels: 3 } })[format]().toBuffer();
+    assert.equal((await sharp(await prepareAvatarImage(image)).metadata()).width, 128);
+  }
+});

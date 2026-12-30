@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { LimitError } = require("../src/limits/requestLimits");
-const { MAX_BATCH_MESSAGES, createMessageInbox } = require("../src/discord/messageInbox");
+const { MAX_BATCH_CHARACTERS, MAX_BATCH_MESSAGES, createMessageInbox } = require("../src/discord/messageInbox");
 
 // A clock that moves only when the inbox sleeps, with events along the way.
 function setup(events = [], options = {}) {
@@ -49,4 +49,12 @@ test("threads are separate, floods are limited, and shutdown does not wait", asy
   assert.throws(() => inbox.join("a", message("too many")), LimitError);
   await inbox.collect("a");
   assert.equal(time(), 0);
+});
+
+test("one reply takes in a limited amount of text", async () => {
+  const { inbox } = setup();
+  inbox.open("t", message("a".repeat(4000)));
+  assert.equal(inbox.join("t", message("b".repeat(MAX_BATCH_CHARACTERS - 4000))), true);
+  assert.throws(() => inbox.join("t", message("c")), LimitError);
+  assert.doesNotMatch(await inbox.collect("t"), /c/);
 });

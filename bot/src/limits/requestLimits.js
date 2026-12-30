@@ -1,6 +1,9 @@
 class LimitError extends Error {}
 
 const users = new Map();
+// Each picture search costs several paid requests, and each upload uses storage.
+const MAX_LOOKUPS_PER_HOUR = 20;
+const HOUR_MS = 60 * 60 * 1000;
 const MAX_GEMINI_ACTIVE = 10;
 const MAX_GEMINI_WAITING = 30;
 let geminiActive = 0;
@@ -13,6 +16,7 @@ function userState(userId) {
       lastCreation: -Infinity,
       pendingChats: 0,
       creating: false,
+      lookups: [],
       touchedAt: Date.now(),
     });
   }
@@ -41,6 +45,17 @@ function reserveChat(userId) {
   };
 }
 
+// Counts picture searches and uploads, including the search for a new character.
+function countLookup(state) {
+  const now = Date.now();
+  state.lookups = state.lookups.filter((at) => now - at < HOUR_MS);
+  if (state.lookups.length >= MAX_LOOKUPS_PER_HOUR) {
+    const minutes = Math.ceil((state.lookups[0] + HOUR_MS - now) / 60000);
+    throw new LimitError(`You've reached the hourly limit for pictures and new characters. Please try again in ${minutes} minute(s).`);
+  }
+  state.lookups.push(now);
+}
+
 function reserveCreation(userId) {
   const state = userState(userId);
   if (state.creating) {
@@ -50,6 +65,7 @@ function reserveCreation(userId) {
   if (remaining > 0) {
     throw new LimitError(`Please wait ${Math.ceil(remaining / 1000)} second(s) before creating another character.`);
   }
+  countLookup(state);
   state.lastCreation = Date.now();
   state.creating = true;
   let released = false;
@@ -66,6 +82,7 @@ function reserveAvatarLookup(userId) {
   if (state.creating) {
     throw new LimitError("Your previous character lookup is still in progress.");
   }
+  countLookup(state);
   state.creating = true;
   let released = false;
   return () => {
@@ -121,13 +138,14 @@ function generateWithLimit(client, params, options = {}) {
 setInterval(() => {
   for (const [id, state] of users) {
     if (!state.creating && state.pendingChats === 0 &&
-        Date.now() - state.touchedAt > 120000) {
+        Date.now() - state.touchedAt > (state.lookups.length ? HOUR_MS : 120000)) {
       users.delete(id);
     }
   }
 }, 60000).unref();
 
 module.exports = {
+  MAX_LOOKUPS_PER_HOUR,
   LimitError,
   reserveChat,
   reserveCreation,

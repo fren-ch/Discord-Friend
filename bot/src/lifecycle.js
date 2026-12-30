@@ -1,3 +1,5 @@
+const { describeError } = require("./logging");
+
 function createLifecycle({
   client,
   closeDatabase,
@@ -20,7 +22,7 @@ function createLifecycle({
       () => active.delete(pending),
       error => {
         active.delete(pending);
-        logger.error("Bot task failed:", error);
+        logger.error("Bot task failed:", describeError(error));
       }
     );
     return pending;
@@ -61,18 +63,18 @@ function createLifecycle({
           await client.destroy();
         } catch (error) {
           exitCode = 1;
-          logger.error("Discord shutdown failed:", error);
+          logger.error("Discord shutdown failed:", describeError(error));
         }
         try {
           await closeDatabase();
         } catch (error) {
           exitCode = 1;
-          logger.error("MongoDB shutdown failed:", error);
+          logger.error("MongoDB shutdown failed:", describeError(error));
         }
         logger.log("Bot shutdown complete.");
       } catch (error) {
         exitCode = 1;
-        logger.error("Bot shutdown failed:", error);
+        logger.error("Bot shutdown failed:", describeError(error));
       } finally {
         clearTimeout(drainTimer);
         clearTimeout(forceTimer);

@@ -1,4 +1,5 @@
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, escapeMarkdown } = require("discord.js");
+const { logError } = require("../logging");
 const {
   DIRECT_CHAT_GUILD_ID,
   deleteCharacterAndConversations,
@@ -76,7 +77,7 @@ async function handleCharacterDeleteButton(interaction) {
       components: [],
     });
   } catch (error) {
-    console.error("Character deletion failed:", error);
+    logError("Character deletion failed:", error);
     await interaction.editReply({
       content: "Character deletion could not be completed. Some chat threads may already have been deleted; check your saved characters before retrying.",
       components: [],

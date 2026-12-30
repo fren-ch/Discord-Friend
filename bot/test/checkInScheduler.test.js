@@ -61,6 +61,7 @@ function setup({ settings = ALWAYS_OPEN, decide, conversation = {} } = {}) {
           return decide(state, decisions.length);
         },
       };
+      if (name === "../logging") return require("../src/logging");
       throw new Error(`Unexpected import: ${name}`);
     },
   };

@@ -9,6 +9,7 @@ const {
   TextInputStyle,
 } = require("discord.js");
 const { randomUUID } = require("node:crypto");
+const { logError } = require("../logging");
 const { saveCharacter, getCharactersByOwner, getCharacterById, updateCharacterAvatar, recordAvatarImagesChecked } = require("../database/characters");
 const { findCharacterAvatars } = require("../ai/characterAvatar");
 const { MAX_IMAGE_BYTES, cropUploadedAvatar, downloadImage } = require("../ai/avatarCrop");
@@ -259,7 +260,7 @@ async function handleCharacterAvatarMore(interaction) {
       allowedMentions: { parse: [] },
     });
   } catch (error) {
-    if (!(error instanceof LimitError)) console.error("More avatar choices failed:", error);
+    if (!(error instanceof LimitError)) logError("More avatar choices failed:", error);
     const content = error instanceof LimitError
       ? error.message
       : "I couldn't find more verified images right now. Your current choices are still available; please try again.";
@@ -352,7 +353,7 @@ async function handleCharacterAvatar(interaction, id, uploadedImage = null, word
     });
   } catch (error) {
     if (!(error instanceof LimitError)) {
-      console.error("Character avatar change failed:", error);
+      logError("Character avatar change failed:", error);
     }
     await interaction.editReply({
       content: error instanceof LimitError
@@ -409,7 +410,7 @@ async function handleCharacterAvatarRetry(interaction) {
       allowedMentions: { parse: [] },
     });
   } catch (error) {
-    if (!(error instanceof LimitError)) console.error("Character avatar retry failed:", error);
+    if (!(error instanceof LimitError)) logError("Character avatar retry failed:", error);
     const message = {
       content: error instanceof LimitError ? error.message
         : "I couldn't find a new avatar. Your character information is still saved. You can retry the lookup, or upload a picture from the menu.",
@@ -442,7 +443,7 @@ async function saveNewCharacter(interaction, character) {
         avatarUrls = await lookupCharacterAvatars(character);
         character.avatarUrl = avatarUrls[0];
       } catch (error) {
-        console.error("Character avatar lookup failed; saving without an avatar:", error);
+        logError("Character avatar lookup failed; saving without an avatar:", error);
         character.avatarUrl = null;
       }
     }
@@ -467,7 +468,7 @@ async function saveNewCharacter(interaction, character) {
     });
   } catch (error) {
     if (!(error instanceof LimitError)) {
-      console.error("Character creation failed:", error);
+      logError("Character creation failed:", error);
     }
     await interaction.editReply({
       content: error instanceof LimitError

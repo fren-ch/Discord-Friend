@@ -10,7 +10,7 @@ function setup(image, answer = '{"face_box":[333,700,500,800]}') {
   const context = {
     module: { exports: {} },
     require(name) {
-      if (name === "sharp") return sharp;
+      if (name === "./imageFormats") return require("../src/ai/imageFormats");
       if (name === "@google/genai") return { GoogleGenAI: class {} };
       if (name === "./model") return require("../src/ai/model");
       if (name === "../limits/requestLimits") return {

@@ -1,4 +1,5 @@
 const { ChannelType } = require("discord.js");
+const { logError } = require("../logging");
 const {
   DIRECT_CHAT_GUILD_ID,
   claimCheckIn,
@@ -169,7 +170,7 @@ async function startCheckInScheduler(client) {
       await recoverStaleCheckIns(new Date(Date.now() - STALE_CHECK_IN_MS));
       await processDueCheckIns(client);
     } catch (error) {
-      console.error("Character check-in scheduler failed:", error);
+      logError("Character check-in scheduler failed:", error);
     }
   };
 

@@ -1,5 +1,5 @@
 const { getGeminiModel } = require("./model");
-const sharp = require("sharp");
+const { sharp } = require("./imageFormats");
 const { GoogleGenAI } = require("@google/genai");
 const { generateWithLimit } = require("../limits/requestLimits");
 

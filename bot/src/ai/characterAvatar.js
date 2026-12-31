@@ -137,7 +137,6 @@ function rankResults(results, excludedUrls) {
 }
 
 async function searchImages(query) {
-  console.log("Brave image search query:", query);
   const url = new URL("https://api.search.brave.com/res/v1/images/search");
   url.search = new URLSearchParams({
     q: query,
@@ -332,7 +331,6 @@ async function verifyAvatarImages(character, identity, results, words, onImagesC
   }
 
   console.log("Verified character images:", {
-    character: character.name,
     selectedImages: selected.map((candidate) => candidate.id),
     imagesChecked: candidates.length,
   });

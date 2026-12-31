@@ -1,5 +1,6 @@
 const { createLifecycle } = require("./lifecycle");
 const { getActiveDirectChat } = require("./discord/directChat");
+const { logError } = require("./logging");
 const { LimitError, reserveChat } = require("./limits/requestLimits");
 require("dotenv").config();
 
@@ -103,7 +104,7 @@ async function generateReplyWhileTyping(channel, aiInput, userMessage) {
 
   const typingSince = performance.now();
   const showTyping = () => channel.sendTyping().catch((error) => {
-    console.error("Typing indicator failed:", error);
+    logError("Typing indicator failed:", error);
   });
   void showTyping();
   const typingRefresh = setInterval(showTyping, 8000);
@@ -170,7 +171,7 @@ client.on(Events.MessageCreate, lifecycle.handle(async (message) => {
   } catch (error) {
     // The message is already waiting for a reply, so only its timer update failed.
     if (joined) {
-      console.error("Check-in activity update failed:", error);
+      logError("Check-in activity update failed:", error);
       return;
     }
     if (releaseChat) {
@@ -178,7 +179,7 @@ client.on(Events.MessageCreate, lifecycle.handle(async (message) => {
       releaseChat();
     }
     if (!(error instanceof LimitError)) {
-      console.error("Chat admission failed:", error);
+      logError("Chat admission failed:", error);
     }
     await message.channel.send({
       content: error instanceof LimitError
@@ -285,14 +286,14 @@ client.on(Events.MessageCreate, lifecycle.handle(async (message) => {
         failedStageMs: Math.round(performance.now() - stageStartedAt),
         totalMs: Math.round(performance.now() - receivedAt),
       });
-      console.error("Character conversation failed:", error);
+      logError("Character conversation failed:", error);
 
       await message.channel.send({
         content: exchangeSaved
           ? "The reply was saved, but I couldn’t deliver it completely."
           : "I couldn’t complete that reply. Please try again.",
         allowedMentions: { parse: [] },
-      }).catch(console.error);
+      }).catch((error) => logError("Could not send an error message:", error));
     }
   });
 
@@ -403,7 +404,7 @@ client.on(Events.InteractionCreate, lifecycle.handle(async (interaction) => {
       await handleCharacterEditModal(interaction);
     }
   } catch (error) {
-    console.error("Character interaction failed:", error);
+    logError("Character interaction failed:", error);
     
     const errorReply = {
       content: "Something went wrong. Please try again.",
@@ -411,12 +412,12 @@ client.on(Events.InteractionCreate, lifecycle.handle(async (interaction) => {
 
     if (interaction.isRepliable()) {
       if (interaction.deferred) {
-        await interaction.editReply(errorReply).catch(console.error);
+        await interaction.editReply(errorReply).catch((error) => logError("Could not send an error message:", error));
       } else if (!interaction.replied) {
         await interaction.reply({
           ...errorReply,
           flags: MessageFlags.Ephemeral,
-        }).catch(console.error);
+        }).catch((error) => logError("Could not send an error message:", error));
       }
     }
 

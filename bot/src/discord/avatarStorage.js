@@ -1,6 +1,6 @@
 const { randomBytes } = require("node:crypto");
-const sharp = require("sharp");
 const { cropUploadedAvatar, downloadImage } = require("../ai/avatarCrop");
+const { sharp } = require("../ai/imageFormats");
 const { updateCharacterEmoji } = require("../database/characters");
 
 // Discord signs attachment links and they expire. Emoji links do not,

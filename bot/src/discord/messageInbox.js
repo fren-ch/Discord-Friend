@@ -2,6 +2,8 @@ const { LimitError } = require("../limits/requestLimits");
 const { wait } = require("./pacing");
 
 const MAX_BATCH_MESSAGES = 20;
+// Every message is sent to the AI and saved, so one reply cannot take in endless text.
+const MAX_BATCH_CHARACTERS = 6000;
 const MAX_WAIT_MS = 20000;
 const TYPING_MS = 9000;
 
@@ -25,6 +27,10 @@ function createMessageInbox({ now = Date.now, sleep = wait, isStopping = () => f
     if (!batch) return false;
     if (batch.messages.length >= MAX_BATCH_MESSAGES) {
       throw new LimitError("That's a lot of messages at once. Please wait for a reply.");
+    }
+    const length = batch.messages.reduce((total, { content }) => total + content.length, message.content.length);
+    if (length > MAX_BATCH_CHARACTERS) {
+      throw new LimitError("That's a lot of text at once, so I left out your last message. Please wait for a reply.");
     }
     batch.messages.push(message);
     batch.readyAt = quietUntil();
@@ -60,4 +66,4 @@ function createMessageInbox({ now = Date.now, sleep = wait, isStopping = () => f
   return { collect, discard, join, open, typing };
 }
 
-module.exports = { MAX_BATCH_MESSAGES, createMessageInbox };
+module.exports = { MAX_BATCH_CHARACTERS, MAX_BATCH_MESSAGES, createMessageInbox };

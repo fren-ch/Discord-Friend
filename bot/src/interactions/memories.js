@@ -1,22 +1,15 @@
 const {
-  ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
-  EmbedBuilder,
-  MessageFlags,
   StringSelectMenuBuilder,
   escapeMarkdown,
 } = require("discord.js");
 const { getCharacterById } = require("../database/characters");
 const { deleteAllMemories, deleteMemories, getMemories } = require("../database/memories");
+const { NOT_FOUND, backButton, endScreen, screen, shorten } = require("./views");
 
 const PAGE_SIZE = 10;
 const RECENT_CHAT_NOTE = "Recent chat messages can still mention it for a little while.";
-
-function shorten(text, length) {
-  const characters = Array.from(text);
-  return characters.length > length ? `${characters.slice(0, length - 1).join("")}…` : text;
-}
 
 function button(action, characterId, label, style = ButtonStyle.Secondary) {
   return new ButtonBuilder()
@@ -26,27 +19,20 @@ function button(action, characterId, label, style = ButtonStyle.Secondary) {
 }
 
 function memoryPage(character, memories, requestedPage = 0, notice = "") {
-  const name = escapeMarkdown(character.name);
+  const title = `What ${character.name} remembers about you`;
   if (!memories.length) {
-    return {
-      content: [notice, `**${name}** doesn't have any saved memories of you. They build up as you chat.`]
-        .filter(Boolean).join("\n"),
-      embeds: [],
-      components: [],
-      allowedMentions: { parse: [] },
-    };
+    return screen({
+      title,
+      notice,
+      description: "Nothing yet. Memories build up as you chat.",
+      rows: [[backButton(character._id)]],
+    });
   }
 
   const pages = Math.ceil(memories.length / PAGE_SIZE);
   const page = Math.min(Math.max(requestedPage, 0), pages - 1);
   const start = page * PAGE_SIZE;
   const shown = memories.slice(start, start + PAGE_SIZE);
-
-  const embed = new EmbedBuilder()
-    .setTitle(shorten(`What ${character.name} remembers about you`, 256))
-    .setDescription(shown.map((memory, index) =>
-      `${start + index + 1}. ${escapeMarkdown(memory.text)}`).join("\n"))
-    .setFooter({ text: `Page ${page + 1} of ${pages}. Only this character uses these memories.` });
 
   const menu = new StringSelectMenuBuilder()
     .setCustomId(`character:memory:forget:${character._id}:${page}`)
@@ -58,42 +44,42 @@ function memoryPage(character, memories, requestedPage = 0, notice = "") {
       value: memory._id.toString(),
     })));
 
-  const buttons = new ActionRowBuilder();
-  if (page > 0) buttons.addComponents(button("page", `${character._id}:${page - 1}`, "Previous"));
-  if (page < pages - 1) buttons.addComponents(button("page", `${character._id}:${page + 1}`, "Next"));
-  buttons.addComponents(button("clear", character._id, "Forget everything", ButtonStyle.Danger));
-
-  return {
-    content: notice,
-    embeds: [embed],
-    components: [new ActionRowBuilder().addComponents(menu), buttons],
-    allowedMentions: { parse: [] },
-  };
+  const view = screen({
+    title,
+    notice,
+    description: shown.map((memory, index) =>
+      `${start + index + 1}. ${escapeMarkdown(memory.text)}`).join("\n"),
+    rows: [
+      [menu],
+      [
+        ...(page > 0 ? [button("page", `${character._id}:${page - 1}`, "Previous")] : []),
+        ...(page < pages - 1 ? [button("page", `${character._id}:${page + 1}`, "Next")] : []),
+        button("clear", character._id, "Forget everything", ButtonStyle.Danger),
+        backButton(character._id),
+      ],
+    ],
+  });
+  view.embeds[0].setFooter({ text: `Page ${page + 1} of ${pages}. Only this character uses these memories.` });
+  return view;
 }
 
 function clearConfirmation(character) {
-  return {
-    content: `Delete everything **${escapeMarkdown(character.name)}** remembers about you? ` +
-      "This can't be undone. Your chat history is kept.",
-    embeds: [],
-    components: [new ActionRowBuilder().addComponents(
+  return screen({
+    title: `Forget everything ${character.name} remembers?`,
+    description: "This can't be undone. Your chat history is kept.",
+    rows: [[
       button("clearconfirm", character._id, "Forget everything", ButtonStyle.Danger),
-      button("page", `${character._id}:0`, "Cancel")
-    )],
-    allowedMentions: { parse: [] },
-  };
+      button("page", `${character._id}:0`, "Cancel"),
+    ]],
+  });
 }
 
 async function handleMemories(interaction, id) {
-  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  await interaction.deferUpdate();
   const character = await getCharacterById(id, interaction.user.id);
-  if (!character) {
-    await interaction.editReply({ content: "I could not find that profile in your saved characters." });
-    return;
-  }
-  await interaction.editReply(
-    memoryPage(character, await getMemories(interaction.user.id, character._id))
-  );
+  await interaction.editReply(character
+    ? memoryPage(character, await getMemories(interaction.user.id, character._id))
+    : endScreen(NOT_FOUND));
 }
 
 async function handleMemoryComponent(interaction) {
@@ -104,9 +90,7 @@ async function handleMemoryComponent(interaction) {
   // Looking the character up by its owner keeps other users' memories out of reach.
   const character = await getCharacterById(characterId, ownerUserId);
   if (!character) {
-    await interaction.editReply({
-      content: "This character is no longer available.", embeds: [], components: [],
-    });
+    await interaction.editReply(endScreen(NOT_FOUND));
     return;
   }
 

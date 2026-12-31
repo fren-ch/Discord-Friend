@@ -31,7 +31,7 @@ function addField(modal, field, value) {
 function buildCharacterModal(character) {
     const modal = new ModalBuilder()
         .setCustomId(character ? `character:edit:profile:${character._id}` : "character:create")
-        .setTitle(character ? "Edit Character" : "Create Character");
+        .setTitle(character ? "Edit profile" : "New character");
 
     const fields = [
         {
@@ -73,7 +73,7 @@ function buildCharacterModal(character) {
     }
 
     const originalCharacterLabel = new LabelBuilder()
-        .setLabel("Original character (skip avatar search)")
+        .setLabel("Original character (skips picture search)")
         .setCheckboxComponent(
             new CheckboxBuilder()
                 .setCustomId("originalCharacter")
@@ -87,7 +87,7 @@ function buildCharacterModal(character) {
 function buildCharacterVoiceModal(character) {
     const modal = new ModalBuilder()
         .setCustomId(`character:edit:voice:${character._id}`)
-        .setTitle("Speaking Style and Greeting");
+        .setTitle("Speaking style and greeting");
 
     const fields = [
         {
@@ -101,7 +101,7 @@ function buildCharacterVoiceModal(character) {
         {
         id: "greeting",
         label: "Greeting (optional)",
-        placeholder: "Leave blank to generate one from the character profile",
+        placeholder: "Leave blank to have one written for you",
         required: false,
         maxLength: 500,
         style: TextInputStyle.Paragraph,

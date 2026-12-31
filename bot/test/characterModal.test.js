@@ -217,9 +217,9 @@ test("avatar lookup failure still saves the character", async () => {
   assert.equal(bot.saved.length, 1);
   assert.equal(bot.saved[0].avatarUrl, null);
   assert.equal(bot.saved[0].greeting, "Hi, I'm Test!");
-  assert.match(form.replies[0].content, /Test was saved, but I couldn't find a suitable picture/);
-  assert.match(form.replies[0].content, /upload one from the menu/);
-  assert.match(form.replies[0].content, /Press Chat below/);
+  assert.match(form.replies[0].content, /Created Test, but I couldn't find a picture/);
+  assert.match(form.replies[0].content, /upload one with \*\*Edit\*\* in the menu/);
+  assert.match(form.replies[0].content, /Press \*\*Chat\*\*/);
   assert.equal(form.replies[0].components.length, 2);
   assert.equal(bot.released(), 1);
 });
@@ -234,9 +234,9 @@ test("retry updates the saved character without creating another character", asy
   assert.equal(bot.saved.length, 1);
   assert.equal(bot.updated.length, 1);
   assert.equal(bot.updated[0].id, "saved-character");
-  assert.match(button.replies[0].content, /Loading new avatar images/);
+  assert.match(button.replies[0].content, /Looking for new pictures/);
   assert.equal(button.replies[0].components[0].components[0].disabled, true);
-  assert.match(button.replies[1].content, /Updated the avatar for Test.*Choose another option/);
+  assert.match(button.replies[1].content, /Updated the picture for Test.*choose a different one/);
   assert.equal(button.replies[1].components[0].components[0].options.length, 2);
 
   const menu = button.replies[1].components[0].components[0];
@@ -247,7 +247,7 @@ test("retry updates the saved character without creating another character", asy
   await bot.handleCharacterAvatarSelect(selection);
   assert.equal(bot.updated.length, 2);
   assert.equal(bot.updated[1].avatarUrl, "https://example.com/alternate.png");
-  assert.equal(selection.replies[0].content, "Updated the avatar for Test.");
+  assert.equal(selection.replies[0].content, "Updated the picture for Test.");
   assert.equal(selection.replies[0].components.length, 0);
 });
 
@@ -269,7 +269,7 @@ test("avatar command previews choices and changes the picture only after selecti
   const command = interaction();
   await bot.handleCharacterAvatar(command, "saved-character");
   assert.equal(command.replies[0].embeds[0].image.url, newBatch[0]);
-  assert.match(command.replies[0].content, /current picture will stay until you select one/);
+  assert.match(command.replies[0].content, /current one stays until you pick/);
   assert.equal(bot.updated.length, 0);
   assert.equal(bot.saved[0].avatarUrl, originalBatch[0]);
 
@@ -302,12 +302,12 @@ test("showing more avatar choices excludes earlier images without changing the c
   await bot.handleCharacterAvatarMore(more);
 
   assert.equal(bot.saved[0].avatarUrl, firstBatch[0]);
-  assert.match(more.replies[0].content, /Loading up to 10 different/);
+  assert.match(more.replies[0].content, /Looking for 10 different/);
   assert.equal(more.replies[0].components[0].components[0].disabled, true);
-  assert.equal(more.replies[0].components[1].components[0].label, "Loading images...");
+  assert.equal(more.replies[0].components[1].components[0].label, "Searching...");
   assert.equal(more.replies[0].components[1].components[0].disabled, true);
   assert.equal(more.replies[1].embeds[0].image.url, secondBatch[0]);
-  assert.match(more.replies[1].content, /2 more verified images/);
+  assert.match(more.replies[1].content, /2 more pictures/);
 
   const menu = more.replies[1].components[0].components[0];
   const selection = interaction();
@@ -338,7 +338,7 @@ test("loading state blocks repeated more-image clicks while lookup is pending", 
   firstClick.customId = customId;
   const loading = bot.handleCharacterAvatarMore(firstClick);
   await new Promise((resolve) => setImmediate(resolve));
-  assert.match(firstClick.replies[0].content, /Loading up to 10/);
+  assert.match(firstClick.replies[0].content, /Looking for 10/);
 
   const repeatedClick = interaction();
   repeatedClick.customId = customId;
@@ -348,7 +348,7 @@ test("loading state blocks repeated more-image clicks while lookup is pending", 
 
   releaseLookup();
   await loading;
-  assert.match(firstClick.replies[1].content, /more verified images/);
+  assert.match(firstClick.replies[1].content, /more pictures/);
 });
 
 test("failed retry preserves saved details and allows another retry", async () => {
@@ -393,8 +393,8 @@ test("retry immediately shows loading and blocks overlapping clicks", async () =
   button.customId = "character:avatar:retry:saved-character";
   const pending = bot.handleCharacterAvatarRetry(button);
   await new Promise(resolve => setImmediate(resolve));
-  assert.match(button.replies[0].content, /Loading new avatar images/);
-  assert.equal(button.replies[0].components[0].components[0].label, "Loading images...");
+  assert.match(button.replies[0].content, /Looking for new pictures/);
+  assert.equal(button.replies[0].components[0].components[0].label, "Searching...");
   assert.equal(button.replies[0].components[0].components[0].disabled, true);
   assert.equal(bot.updated.length, 0);
   const repeated = interaction();
@@ -404,7 +404,7 @@ test("retry immediately shows loading and blocks overlapping clicks", async () =
   assert.equal(bot.lookups.length, 2);
   releaseLookup();
   await pending;
-  assert.match(button.replies[1].content, /Updated the avatar/);
+  assert.match(button.replies[1].content, /Updated the picture/);
   assert.equal(bot.released(), 2);
 });
 
@@ -417,7 +417,7 @@ test("retry cannot update another user's character", async () => {
   button.deferUpdate = async () => {};
   await bot.handleCharacterAvatarRetry(button);
   assert.equal(bot.updated.length, 0);
-  assert.match(button.replies[1].content, /no longer available/);
+  assert.match(button.replies[1].content, /could not find/);
 });
 
 test("avatar choices cannot be selected by another user", async () => {
@@ -431,7 +431,7 @@ test("avatar choices cannot be selected by another user", async () => {
   selection.user.id = "other-user";
   await bot.handleCharacterAvatarSelect(selection);
   assert.equal(bot.updated.length, 0);
-  assert.match(selection.replies[0].content, /Only the character owner/);
+  assert.match(selection.replies[0].content, /Only the character's owner/);
 });
 
 test("a supplied backstory saves immediately without a second step", async () => {
@@ -441,7 +441,7 @@ test("a supplied backstory saves immediately without a second step", async () =>
   assert.equal(bot.saved.length, 1);
   assert.equal(bot.saved[0].backstory, "A character background");
   assert.equal(form.replies[0].components.length, 3);
-  assert.match(form.replies[0].content, /Press Chat below/);
+  assert.match(form.replies[0].content, /Press \*\*Chat\*\*/);
 });
 
 test("database failures still report that saving failed", async () => {

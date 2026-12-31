@@ -97,8 +97,9 @@ test("a character can be created, listed and edited with every field", async () 
   assert.match(created.replies[0].content, /Created Juuni/);
 
   // The button on the creation message opens the remaining two fields.
-  const [voiceButton] = buttons(created.replies[0]);
-  assert.equal(voiceButton.label, "Set speaking style and greeting");
+  const [chatButton, voiceButton, menuButton] = buttons(created.replies[0]);
+  assert.deepEqual([chatButton, voiceButton, menuButton].map(({ label }) => label),
+    ["Chat", "Speaking style and greeting", "Menu"]);
   const voiceForm = (await press(voiceButton.custom_id)).modals[0];
   assert.deepEqual(formValues(voiceForm), { speakingStyle: undefined, greeting: documents[0].greeting });
   await submit(voiceForm.custom_id, { speakingStyle: " Dry wit ", greeting: "Look up!" });

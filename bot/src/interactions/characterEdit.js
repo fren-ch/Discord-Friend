@@ -9,46 +9,47 @@ const {
   getCharacterById,
   updateCharacterProfile,
 } = require("../database/characters");
+const { NOT_FOUND, backButton, endScreen, screen } = require("./views");
 
 const EDIT_PREFIX = "character:edit:";
-const NOT_FOUND = "I could not find that profile in your saved characters.";
 
-function editButton(section, characterId, label) {
-  return new ButtonBuilder()
-    .setCustomId(`${EDIT_PREFIX}${section}:${characterId}`)
-    .setLabel(label)
-    .setStyle(ButtonStyle.Secondary);
+function button(customId, label, style = ButtonStyle.Secondary) {
+  return new ButtonBuilder().setCustomId(customId).setLabel(label).setStyle(style);
+}
+
+function voiceButton(characterId) {
+  return button(`${EDIT_PREFIX}voice:${characterId}`, "Speaking style and greeting");
 }
 
 // Shown under a character that was just created.
 function newCharacterRow(characterId) {
   return new ActionRowBuilder().addComponents(
-    editButton("voice", characterId, "Set speaking style and greeting"),
-    new ButtonBuilder()
-      .setCustomId(`menu:chat:${characterId}`)
-      .setLabel("Chat")
-      .setStyle(ButtonStyle.Primary)
+    button(`menu:chat:${characterId}`, "Chat", ButtonStyle.Primary),
+    voiceButton(characterId),
+    button("menu:show", "Menu")
   );
 }
 
 // Discord forms hold five fields, so editing is split into two forms.
 async function handleCharacterEdit(interaction, id) {
-  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  await interaction.deferUpdate();
   const character = await getCharacterById(id, interaction.user.id);
   if (!character) {
-    await interaction.editReply({ content: NOT_FOUND });
+    await interaction.editReply(endScreen(NOT_FOUND));
     return;
   }
-  await interaction.editReply({
-    content: `What would you like to change about ${character.name}?`,
-    components: [
-      new ActionRowBuilder().addComponents(
-        editButton("profile", character._id, "Profile"),
-        editButton("voice", character._id, "Speaking style and greeting")
-      ),
+  await interaction.editReply(screen({
+    title: `Edit ${character.name}`,
+    description: "What would you like to change?",
+    rows: [
+      [button(`${EDIT_PREFIX}profile:${character._id}`, "Profile"), voiceButton(character._id)],
+      [
+        button(`menu:search:${character._id}`, "Find a picture"),
+        button(`menu:upload:${character._id}`, "Upload a picture"),
+      ],
+      [backButton(character._id)],
     ],
-    allowedMentions: { parse: [] },
-  });
+  }));
 }
 
 async function handleCharacterEditButton(interaction) {

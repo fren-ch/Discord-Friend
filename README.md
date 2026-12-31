@@ -629,13 +629,16 @@ This section describes what is implemented in the repository today. The architec
 The bot registers one global command, `/menu`. It works in servers, where only the user sees it, and in the bot's direct messages. Everything else is done with buttons:
 
 - **Choose a character** shows one of the user's saved profiles, with buttons for everything below. Each user can save up to 10 profiles.
-- **New character** opens a form for a character's name, optional franchise/source, personality, and backstory, plus a checkbox for original characters that skips the avatar search. The name is the only required field. Once the character is saved, a button opens a second form for its optional speaking style and greeting. Supplying the franchise/source helps Gemini identify the right character and find a matching avatar.
+- **New character** opens a form for a character's name, optional franchise/source, personality, and backstory, plus a checkbox for original characters that skips the avatar search. The name is the only required field. Once the character is saved, **Speaking style and greeting** opens a second form for those. Supplying the franchise/source helps Gemini identify the right character and find a matching avatar.
 - **Chat** opens a private thread with the character in the current server. **Chat in DMs** makes this the character that answers in the user's direct messages instead.
-- **Edit** changes the profile fields, or the speaking style and greeting. The forms open with the saved values filled in.
-- **Find a picture** searches for profile pictures to choose from. **Upload a picture** takes an image of up to 10 MB.
+- **Edit** changes the profile fields, the speaking style and greeting, or the picture. The forms open with the saved values filled in. **Find a picture** searches for profile pictures to choose from. **Upload a picture** takes an image of up to 10 MB.
 - **Memories** shows what a character remembers about the user, and lets them delete chosen facts or all of them.
 - **Delete** asks for confirmation before deleting a character, its memories, its saved conversation history, and any chat threads it has in servers.
-- **Messages from characters** controls whether characters write first, with a time zone and quiet hours.
+- **Message settings** controls whether characters write first, with a time zone and quiet hours.
+
+Each of these screens replaces the menu message and has a **Back** button. A character's page shortens long descriptions; the full text is under **Edit**.
+
+The profile decides a character's voice. The prompt in `bot/src/ai/characterInput.js` treats its texting rules as defaults that the profile can override, and points out the character's own recent openings and repeated questions so replies vary.
 
 Character creation searches for pictures and has Gemini check them, offering up to 10 with the best profile picture first. Small, very wide and very tall images are skipped before checking. If fewer than five pass, a second search with different words adds more. The first result is used by default; an ephemeral image picker lets the user preview and choose another result, or request 10 different images. **Describe the picture** searches with the user's own words, such as "smiling, school uniform". All searches use strict SafeSearch, and previously checked image URLs are excluded. Follow-up searches do not use the character-creation cooldown, although simultaneous lookups for the same user are still prevented. If lookup fails, the character is still saved and the avatar lookup can be retried. Each saved MongoDB document includes `ownerUserId`, the form fields, `avatarUrl`, `createdAt`, and `updatedAt`. MongoDB adds the document `_id`. Profiles are filtered by the invoking Discord user's ID for list and view operations.
 
@@ -863,7 +866,7 @@ commands does not automatically install the bot into a server.
 ### 5. Create a Character and Chat
 
 1. Run `/menu` in a server with the bot, or send the bot a direct message.
-2. Press **New character** and enter the name and any optional details. After it saves, press **Set speaking style and greeting** if you want to add those.
+2. Press **New character** and enter the name and any optional details. After it saves, press **Speaking style and greeting** if you want to add those.
 3. Press **Chat**, then open the thread the bot links to and write there. To chat in direct messages instead, press **Chat in DMs**.
 
 In a server, each character gets a private thread per user and appears as the
@@ -890,7 +893,7 @@ usually keeps the chat going. Later, it looks at the recent conversation, its ow
 personality, and the user's local time, then either writes, picks a later
 moment (for example, after an exam the user mentioned), or stays silent.
 
-- **Settings:** **Messages from characters** in the menu turns this on or off for all of a user's
+- **Settings:** **Message settings** in the menu turns this on or off for all of a user's
   characters and sets a time zone and quiet hours (22:00 to 08:00 by default).
   Quiet hours do not stop a character from continuing a chat that just paused.
   Without a time zone, characters only write near times of day when the user has

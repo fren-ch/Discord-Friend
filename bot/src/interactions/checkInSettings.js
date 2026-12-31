@@ -1,15 +1,14 @@
 const {
-  ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
   LabelBuilder,
-  MessageFlags,
   ModalBuilder,
   TextInputBuilder,
   TextInputStyle,
 } = require("discord.js");
 const { getUserSettings, updateUserSettings } = require("../database/characters");
 const { getQuietHours, normalizeTimeZone } = require("../ai/checkInPolicy");
+const { backButton, screen } = require("./views");
 
 const TIME_ZONES = Intl.supportedValuesOf("timeZone");
 
@@ -27,7 +26,7 @@ function formatHour(hour) {
 
 function describeSettings(settings) {
   if (settings?.checkInsEnabled === false) {
-    return "Your characters will not message you first.";
+    return "Your characters will not message you first. They still reply when you write.";
   }
   const lines = ["Your characters may message you first when the conversation gives them a reason."];
   if (settings?.timeZone) {
@@ -43,20 +42,22 @@ function describeSettings(settings) {
 
 function settingsView(settings, notice = "") {
   const off = settings?.checkInsEnabled === false;
-  return {
-    content: [notice, describeSettings(settings)].filter(Boolean).join("\n"),
-    components: [new ActionRowBuilder().addComponents(
+  return screen({
+    title: "Message settings",
+    description: describeSettings(settings),
+    notice,
+    rows: [[
       new ButtonBuilder()
         .setCustomId(`checkins:${off ? "on" : "off"}`)
-        .setLabel(off ? "Turn on" : "Turn off")
+        .setLabel(off ? "Let characters message first" : "Stop characters messaging first")
         .setStyle(ButtonStyle.Secondary),
       new ButtonBuilder()
         .setCustomId("checkins:edit")
         .setLabel("Time zone and quiet hours")
-        .setStyle(ButtonStyle.Secondary)
-    )],
-    allowedMentions: { parse: [] },
-  };
+        .setStyle(ButtonStyle.Secondary),
+      backButton(),
+    ]],
+  });
 }
 
 function buildSettingsModal(settings) {
@@ -72,7 +73,7 @@ function buildSettingsModal(settings) {
   };
   return new ModalBuilder()
     .setCustomId("checkins:save")
-    .setTitle("Time Zone and Quiet Hours")
+    .setTitle("Time zone and quiet hours")
     .addLabelComponents(
       field("timezone", "Your time zone or city", settings?.timeZone, "Los Angeles", 60),
       field("quiet-start", "Quiet from (hour, 0 to 23)", String(start), "22", 2),
@@ -81,7 +82,7 @@ function buildSettingsModal(settings) {
 }
 
 async function handleCheckInSettings(interaction) {
-  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  await interaction.deferUpdate();
   await interaction.editReply(settingsView(await getUserSettings(interaction.user.id)));
 }
 
@@ -95,21 +96,25 @@ async function handleCheckInButton(interaction) {
   const enabled = action === "on";
   const settings = await updateUserSettings(interaction.user.id, { checkInsEnabled: enabled });
   await interaction.editReply(settingsView(
-    settings, enabled ? "Turned on. Each character starts again after you next write to them." : ""
+    settings, enabled ? "Turned on. Each character starts again after you next write to them." : "Turned off."
   ));
 }
 
 async function handleCheckInModal(interaction) {
-  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  // The form opens from the settings screen, which then shows the result.
+  await interaction.deferUpdate();
+  const refuse = async (reason) => interaction.editReply(settingsView(
+    await getUserSettings(interaction.user.id), `${reason} Nothing was changed.`
+  ));
   const timeZone = findTimeZone(interaction.fields.getTextInputValue("timezone"));
   if (!timeZone) {
-    await interaction.editReply("I don't recognize that time zone. Try a large city in it, for example Los Angeles. Nothing was changed.");
+    await refuse("I don't recognize that time zone. Try a large city in it, for example Los Angeles.");
     return;
   }
   const [quietStart, quietEnd] = ["quiet-start", "quiet-end"]
     .map((id) => interaction.fields.getTextInputValue(id).trim());
   if (![quietStart, quietEnd].every((hour) => /^\d{1,2}$/.test(hour) && Number(hour) < 24)) {
-    await interaction.editReply("Please enter quiet hours as whole numbers from 0 to 23. Nothing was changed.");
+    await refuse("Please enter quiet hours as whole numbers from 0 to 23.");
     return;
   }
   const settings = await updateUserSettings(interaction.user.id, {

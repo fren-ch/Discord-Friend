@@ -73,7 +73,7 @@ function avatarRetryRow(characterId, loading = false) {
   return new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(`character:avatar:retry:${characterId}`)
-      .setLabel(loading ? "Loading images..." : "Retry avatar lookup")
+      .setLabel(loading ? "Searching..." : "Search again")
       .setStyle(ButtonStyle.Primary)
       .setDisabled(loading),
     describePictureButton(characterId, loading)
@@ -83,24 +83,24 @@ function avatarRetryRow(characterId, loading = false) {
 function avatarSelectionControls(selection, token, loading = false) {
   const menu = new StringSelectMenuBuilder()
     .setCustomId(`character:avatar:select:${token}`)
-    .setPlaceholder("Choose an avatar image")
+    .setPlaceholder("Choose a picture")
     .setMinValues(1)
     .setMaxValues(1)
     .setDisabled(loading)
     .addOptions(selection.avatarUrls.map((_, index) => ({
-      label: `Image ${index + 1}`,
+      label: `Picture ${index + 1}`,
       value: String(index),
       description: "Previewed above",
     })));
   const moreButton = new ButtonBuilder()
     .setCustomId(`character:avatar:more:${token}`)
-    .setLabel(loading ? "Loading images..." : "Show 10 different")
+    .setLabel(loading ? "Searching..." : "Show 10 different")
     .setStyle(ButtonStyle.Secondary)
     .setDisabled(loading);
 
   return {
     embeds: selection.avatarUrls.map((url, index) => ({
-      title: `Avatar option ${index + 1}`,
+      title: `Picture ${index + 1}`,
       image: { url },
     })),
     components: [
@@ -138,7 +138,7 @@ async function handleCharacterAvatarSelect(interaction) {
   if (!selection || selection.expiresAt <= Date.now()) {
     pendingAvatarSelections.delete(token);
     await interaction.update({
-      content: "These avatar choices expired. Retry the avatar lookup to get new options.",
+      content: "These pictures expired. Use **Find a picture** in the menu to search again.",
       embeds: [],
       components: [],
     });
@@ -146,7 +146,7 @@ async function handleCharacterAvatarSelect(interaction) {
   }
   if (interaction.user.id !== selection.ownerUserId) {
     await interaction.reply({
-      content: "Only the character owner can choose this avatar.",
+      content: "Only the character's owner can choose its picture.",
       flags: MessageFlags.Ephemeral,
     });
     return;
@@ -155,7 +155,7 @@ async function handleCharacterAvatarSelect(interaction) {
   const index = Number(interaction.values[0]);
   if (!Number.isInteger(index) || index < 0 || index >= selection.avatarUrls.length) {
     await interaction.reply({
-      content: "That avatar option is no longer available.",
+      content: "That picture is no longer available.",
       flags: MessageFlags.Ephemeral,
     });
     return;
@@ -170,7 +170,7 @@ async function handleCharacterAvatarSelect(interaction) {
   )) {
     pendingAvatarSelections.delete(token);
     await interaction.editReply({
-      content: "This saved character is no longer available.",
+      content: "I could not find that character. It may have been deleted.",
       embeds: [],
       components: [],
     });
@@ -180,7 +180,7 @@ async function handleCharacterAvatarSelect(interaction) {
   await removeStoredAvatar(interaction.client, character.avatarEmojiId);
   pendingAvatarSelections.delete(token);
   await interaction.editReply({
-    content: `Updated the avatar for ${character.name}.`,
+    content: `Updated the picture for ${character.name}.`,
     embeds: [],
     components: [],
     allowedMentions: { parse: [] },
@@ -196,7 +196,7 @@ async function handleCharacterAvatarMore(interaction) {
   if (!selection || selection.expiresAt <= Date.now()) {
     pendingAvatarSelections.delete(token);
     await interaction.update({
-      content: "These avatar choices expired. Retry the avatar lookup to get new options.",
+      content: "These pictures expired. Use **Find a picture** in the menu to search again.",
       embeds: [],
       components: [],
     });
@@ -204,7 +204,7 @@ async function handleCharacterAvatarMore(interaction) {
   }
   if (interaction.user.id !== selection.ownerUserId) {
     await interaction.reply({
-      content: "Only the character owner can request more avatar choices.",
+      content: "Only the character's owner can search for its picture.",
       flags: MessageFlags.Ephemeral,
     });
     return;
@@ -218,7 +218,7 @@ async function handleCharacterAvatarMore(interaction) {
     await interaction.reply({
       content: error instanceof LimitError
         ? error.message
-        : "I couldn't start another avatar lookup right now.",
+        : "I couldn't start another search right now.",
       flags: MessageFlags.Ephemeral,
     });
     return;
@@ -226,7 +226,7 @@ async function handleCharacterAvatarMore(interaction) {
 
   try {
     await interaction.update({
-      content: "Loading up to 10 different verified avatar choices...",
+      content: "Looking for 10 different pictures...",
       ...avatarSelectionControls(selection, token, true),
       allowedMentions: { parse: [] },
     });
@@ -236,7 +236,7 @@ async function handleCharacterAvatarMore(interaction) {
     if (!character) {
       pendingAvatarSelections.delete(token);
       await interaction.editReply({
-        content: "This saved character is no longer available.",
+        content: "I could not find that character. It may have been deleted.",
         embeds: [],
         components: [],
       });
@@ -254,7 +254,7 @@ async function handleCharacterAvatarMore(interaction) {
     );
 
     await interaction.editReply({
-      content: `Here are ${avatarUrls.length} more verified images for ${character.name}. Choose one, or request 10 different images again.`,
+      content: `Here are ${avatarUrls.length} more pictures for ${character.name}.`,
       ...nextSelection,
       allowedMentions: { parse: [] },
     });
@@ -262,7 +262,7 @@ async function handleCharacterAvatarMore(interaction) {
     if (!(error instanceof LimitError)) console.error("More avatar choices failed:", error);
     const content = error instanceof LimitError
       ? error.message
-      : "I couldn't find more verified images right now. Your current choices are still available; please try again.";
+      : "I couldn't find more pictures right now. You can still choose one of these, or try again.";
     if (acknowledged) {
       await interaction.editReply({
         content,
@@ -288,7 +288,7 @@ async function handleCharacterAvatar(interaction, id, uploadedImage = null, word
     const character = await getCharacterById(id, interaction.user.id);
     if (!character) {
       await interaction.editReply({
-        content: "I could not find that profile in your saved characters.",
+        content: "I could not find that character. It may have been deleted.",
       });
       return;
     }
@@ -318,14 +318,14 @@ async function handleCharacterAvatar(interaction, id, uploadedImage = null, word
         updated ? character.avatarEmojiId : stored.emojiId
       );
       if (!updated) {
-        await interaction.editReply("I could not find that profile in your saved characters.");
+        await interaction.editReply("I could not find that character. It may have been deleted.");
         return;
       }
 
       await interaction.editReply({
         content: cropped
-          ? `Uploaded avatar updated for ${character.name}, cropped around the face.`
-          : `Uploaded avatar updated for ${character.name}. I used the whole image because face cropping was unavailable.`,
+          ? `Updated the picture for ${character.name}, cropped around the face.`
+          : `Updated the picture for ${character.name}. I used the whole image because I couldn't crop it around a face.`,
         embeds: [{
           image: { url: stored.url },
         }],
@@ -346,7 +346,7 @@ async function handleCharacterAvatar(interaction, id, uploadedImage = null, word
     const avatarUrls = await lookupCharacterAvatars(character, [], words);
     const selection = avatarSelectionMessage(id, interaction.user.id, avatarUrls, avatarUrls, words);
     await interaction.editReply({
-      content: `Choose a new profile picture for ${character.name}. Its current picture will stay until you select one.`,
+      content: `Choose a new picture for ${character.name}. The current one stays until you pick.`,
       ...selection,
       allowedMentions: { parse: [] },
     });
@@ -359,7 +359,7 @@ async function handleCharacterAvatar(interaction, id, uploadedImage = null, word
         ? error.message
         : words
           ? "I couldn't find a good picture for that description. Please try different or fewer words."
-          : "I couldn't update the profile picture right now. Please try again later.",
+          : "I couldn't update the picture right now. Please try again later.",
       allowedMentions: { parse: [] },
     });
   } finally {
@@ -376,7 +376,7 @@ async function handleCharacterAvatarRetry(interaction) {
     release = reserveAvatarLookup(interaction.user.id);
   } catch (error) {
     await interaction.reply({
-      content: error instanceof LimitError ? error.message : "I couldn't start another avatar lookup right now.",
+      content: error instanceof LimitError ? error.message : "I couldn't start another search right now.",
       flags: MessageFlags.Ephemeral,
     });
     return;
@@ -384,7 +384,7 @@ async function handleCharacterAvatarRetry(interaction) {
   let acknowledged = false;
   try {
     await interaction.update({
-      content: "Loading new avatar images, excluding previously checked images...",
+      content: "Looking for new pictures...",
       embeds: [],
       components: [avatarRetryRow(id, true)],
       allowedMentions: { parse: [] },
@@ -392,19 +392,19 @@ async function handleCharacterAvatarRetry(interaction) {
     acknowledged = true;
     const character = await getCharacterById(id, interaction.user.id);
     if (!character) {
-      await interaction.editReply({ content: "This saved character is no longer available.", components: [] });
+      await interaction.editReply({ content: "I could not find that character. It may have been deleted.", components: [] });
       return;
     }
     const avatarUrls = await lookupCharacterAvatars(character);
     const avatarUrl = avatarUrls[0];
     if (!await updateCharacterAvatar(id, interaction.user.id, avatarUrl)) {
-      await interaction.editReply({ content: "This saved character is no longer available.", components: [] });
+      await interaction.editReply({ content: "I could not find that character. It may have been deleted.", components: [] });
       return;
     }
     await removeStoredAvatar(interaction.client, character.avatarEmojiId);
     const selection = avatarSelectionMessage(id, interaction.user.id, avatarUrls);
     await interaction.editReply({
-      content: `Updated the avatar for ${character.name}. Choose another option below if you prefer one of these images.`,
+      content: `Updated the picture for ${character.name}. You can choose a different one below.`,
       ...selection,
       allowedMentions: { parse: [] },
     });
@@ -412,7 +412,7 @@ async function handleCharacterAvatarRetry(interaction) {
     if (!(error instanceof LimitError)) console.error("Character avatar retry failed:", error);
     const message = {
       content: error instanceof LimitError ? error.message
-        : "I couldn't find a new avatar. Your character information is still saved. You can retry the lookup, or upload a picture from the menu.",
+        : "I couldn't find a picture. Your character is still saved. You can search again, or upload one with **Edit** in the menu.",
       components: [avatarRetryRow(id)],
       allowedMentions: { parse: [] },
     };
@@ -453,10 +453,10 @@ async function saveNewCharacter(interaction, character) {
       : null;
     await interaction.editReply({
       content: character.originalCharacter
-        ? `Created ${character.name} as an original character. I skipped the online picture search. Press Chat below to start, or upload a picture from the menu.`
+        ? `Created ${character.name}. Press **Chat** to start. You can upload a picture with **Edit** in the menu.`
         : avatarSelection
-          ? `Created ${character.name}. Press Chat below to start. You can also choose a different picture, or keep the first one.`
-          : `${character.name} was saved, but I couldn't find a suitable picture. You can upload one from the menu. Press Chat below to start.`,
+          ? `Created ${character.name} with the first picture below. Press **Chat** to start, or choose a different picture.`
+          : `Created ${character.name}, but I couldn't find a picture. Press **Chat** to start, search again, or upload one with **Edit** in the menu.`,
       ...(avatarSelection || {}),
       components: [
         ...(avatarSelection?.components

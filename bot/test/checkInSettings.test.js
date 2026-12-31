@@ -12,6 +12,7 @@ function setup(saved = null) {
     require(name) {
       if (name === "discord.js") return require("discord.js");
       if (name === "../ai/checkInPolicy") return policy;
+      if (name === "./views") return require("../src/interactions/views");
       if (name === "../database/characters") return {
         getUserSettings: async () => saved,
         updateUserSettings: async (id, changes) => {
@@ -43,12 +44,14 @@ function setup(saved = null) {
     save: (values) => run(handleCheckInModal, { fields: { getTextInputValue: (id) => values[id] } }),
   };
 }
+const text = (view) => view.embeds[0].toJSON().description;
 const labels = (view) => view.components[0].toJSON().components.map(({ label }) => label);
 
 test("the form saves the time zone and quiet hours and confirms them", async () => {
   const bot = setup();
   const saved = await bot.save({ timezone: "europe/paris", "quiet-start": "0", "quiet-end": "8" });
-  assert.match(saved.content, /Europe\/Paris\. Quiet hours: 00:00 to 08:00/);
+  assert.equal(saved.content, "Saved.");
+  assert.match(text(saved), /Europe\/Paris\. Quiet hours: 00:00 to 08:00/);
   await bot.save({ timezone: " Los Angeles ", "quiet-start": "22", "quiet-end": "7" });
   assert.deepEqual(bot.updates.map(({ changes }) => changes), [
     { timeZone: "Europe/Paris", quietStart: 0, quietEnd: 8 },
@@ -59,19 +62,19 @@ test("the form saves the time zone and quiet hours and confirms them", async () 
 test("one button turns messages off and back on", async () => {
   const bot = setup();
   const off = await bot.press("off");
-  assert.match(off.content, /will not message you first/);
-  assert.equal(labels(off)[0], "Turn on");
-  assert.equal(labels(await bot.press("on"))[0], "Turn off");
+  assert.match(text(off), /will not message you first/);
+  assert.equal(labels(off)[0], "Let characters message first");
+  assert.equal(labels(await bot.press("on"))[0], "Stop characters messaging first");
   assert.deepEqual(bot.updates.map(({ changes }) => changes.checkInsEnabled), [false, true]);
 });
 
 test("viewing or entering something unusable changes nothing", async () => {
   const bot = setup();
-  assert.match((await bot.show()).content, /don't know your time zone/);
+  assert.match(text(await bot.show()), /don't know your time zone/);
   assert.equal((await bot.press("edit")).custom_id, "checkins:save");
-  assert.match(await bot.save({ timezone: "Nowhere", "quiet-start": "1", "quiet-end": "2" }), /Nothing was changed/);
+  assert.match((await bot.save({ timezone: "Nowhere", "quiet-start": "1", "quiet-end": "2" })).content, /Nothing was changed/);
   for (const hour of ["24", "-1", "ten", ""]) {
-    assert.match(await bot.save({ timezone: "UTC", "quiet-start": hour, "quiet-end": "2" }), /Nothing was changed/);
+    assert.match((await bot.save({ timezone: "UTC", "quiet-start": hour, "quiet-end": "2" })).content, /Nothing was changed/);
   }
   assert.equal(bot.updates.length, 0);
 });

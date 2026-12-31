@@ -1,8 +1,6 @@
 const {
-  ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
-  EmbedBuilder,
   FileUploadBuilder,
   LabelBuilder,
   MessageFlags,
@@ -20,17 +18,15 @@ const { handleCharacterEdit } = require("./characterEdit");
 const { handleCharacterAvatar } = require("./characterModal");
 const { handleCheckInSettings } = require("./checkInSettings");
 const { handleMemories } = require("./memories");
+const { NOT_FOUND, backButton, screen, shorten } = require("./views");
 
 const MENU_PREFIX = "menu:";
+const MAX_CHARACTERS = 10;
+const PREVIEW_LENGTH = 300;
 const opening = new Set();
 
 function button(action, label, style = ButtonStyle.Secondary) {
   return new ButtonBuilder().setCustomId(MENU_PREFIX + action).setLabel(label).setStyle(style);
-}
-
-function shorten(text, length) {
-  const characters = Array.from(text);
-  return characters.length > length ? `${characters.slice(0, length - 1).join("")}…` : text;
 }
 
 function isChattingWith(settings, character) {
@@ -42,14 +38,17 @@ async function homeView(userId, inServer = false) {
   const settings = await getUserSettings(userId);
   const active = !inServer && characters.find((character) => isChattingWith(settings, character));
 
-  const embed = new EmbedBuilder().setTitle("Your characters").setDescription(
+  const full = characters.length >= MAX_CHARACTERS;
+
+  const description = [
     active ? `You're chatting with **${escapeMarkdown(active.name)}**. Pick a character to switch or make changes.`
-      : characters.length ? "Pick a character to start chatting."
-        : "Create your first character, then chat with them in a private thread."
-  );
-  const components = [];
+      : characters.length ? "Pick a character to chat or make changes."
+        : "Create your first character to start chatting.",
+    ...(full ? [`You have ${MAX_CHARACTERS} characters, the most you can save. Delete one to make room.`] : []),
+  ].join("\n");
+  const rows = [];
   if (characters.length) {
-    components.push(new ActionRowBuilder().addComponents(
+    rows.push([
       new StringSelectMenuBuilder()
         .setCustomId(`${MENU_PREFIX}pick`)
         .setPlaceholder("Choose a character")
@@ -57,54 +56,55 @@ async function homeView(userId, inServer = false) {
           label: shorten(character.name, 100),
           value: String(character._id),
           ...(character.franchise ? { description: shorten(character.franchise, 100) } : {}),
-        })))
-    ));
+        }))),
+    ]);
   }
-  components.push(new ActionRowBuilder().addComponents(
-    button("create", "New character", characters.length ? ButtonStyle.Secondary : ButtonStyle.Primary),
-    button("checkins", "Messages from characters")
-  ));
-  return { embeds: [embed], components, allowedMentions: { parse: [] } };
+  rows.push([
+    button("create", "New character", characters.length ? ButtonStyle.Secondary : ButtonStyle.Primary)
+      .setDisabled(full),
+    button("checkins", "Message settings"),
+  ]);
+  return screen({ title: "Your characters", description, rows });
 }
 
+// Shows only what is filled in. Edit opens the full text.
 function characterView(character, active, inServer) {
   const id = character._id;
-  const embed = new EmbedBuilder()
-    .setTitle(character.name)
-    .setThumbnail(character.avatarUrl || DEFAULT_AVATAR_URL)
-    .addFields(
-      { name: "Franchise / source", value: character.franchise || "(not set)" },
-      { name: "Personality", value: character.personality || "(not set)" },
-      { name: "Backstory", value: character.backstory || "(not set)" },
-      { name: "Speaking style", value: character.speakingStyle || "(not set)" },
-      { name: "Greeting", value: character.greeting || "(not set)" }
-    );
-  return {
-    embeds: [embed],
-    components: [
-      new ActionRowBuilder().addComponents(
+  const details = [
+    ["Personality", character.personality],
+    ["Backstory", character.backstory],
+    ["Speaking style", character.speakingStyle],
+    ["Greeting", character.greeting],
+  ].filter(([, value]) => value);
+  const described = character.personality || character.backstory || character.speakingStyle;
+  const view = screen({
+    title: character.name,
+    description: [
+      character.franchise || (character.originalCharacter ? "Original character" : ""),
+      described ? "" : "Press **Edit** to describe how this character acts and talks.",
+    ].filter(Boolean).join("\n") || null,
+    rows: [
+      [
         inServer
           ? button(`chat:${id}`, "Chat", ButtonStyle.Primary)
-          : button(`dm:${id}`, active ? "Chatting now" : "Chat here", ButtonStyle.Primary).setDisabled(active),
-        button(`edit:${id}`, "Edit"),
-        button(`search:${id}`, "Find a picture"),
-        button(`upload:${id}`, "Upload a picture")
-      ),
-      new ActionRowBuilder().addComponents(
+          : button(`dm:${id}`, active ? "Chatting now" : "Chat", ButtonStyle.Primary).setDisabled(active),
         ...(inServer ? [button(`dm:${id}`, "Chat in DMs")] : []),
+        button(`edit:${id}`, "Edit"),
         button(`memories:${id}`, "Memories"),
-        button(`delete:${id}`, "Delete", ButtonStyle.Danger),
-        button("home", "Back")
-      ),
+      ],
+      [button(`delete:${id}`, "Delete", ButtonStyle.Danger), backButton()],
     ],
-    allowedMentions: { parse: [] },
-  };
+  });
+  view.embeds[0]
+    .setThumbnail(character.avatarUrl || DEFAULT_AVATAR_URL)
+    .addFields(details.map(([name, value]) => ({ name, value: shorten(value, PREVIEW_LENGTH) })));
+  return view;
 }
 
 function uploadModal(id) {
   return new ModalBuilder()
     .setCustomId(`${MENU_PREFIX}upload:${id}`)
-    .setTitle("Upload a Picture")
+    .setTitle("Upload a picture")
     .addLabelComponents(new LabelBuilder()
       .setLabel("Picture")
       .setDescription("PNG, JPG, or GIF, up to 10 MB")
@@ -116,7 +116,7 @@ async function startChat(interaction, id, direct) {
   const userId = interaction.user.id;
   const character = await getCharacterById(id, userId);
   if (!character) {
-    await interaction.editReply("I could not find that profile in your saved characters.");
+    await interaction.editReply(NOT_FOUND);
     return;
   }
   if (opening.has(userId)) {
@@ -167,6 +167,7 @@ async function handleMenuComponent(interaction) {
     case "home":
       await interaction.deferUpdate();
       return interaction.editReply(await homeView(interaction.user.id, interaction.inGuild()));
+    case "open":
     case "pick": {
       await interaction.deferUpdate();
       const character = await getCharacterById(id, interaction.user.id);

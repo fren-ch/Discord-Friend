@@ -288,7 +288,7 @@ test("users can page through, delete, and clear memories", async () => {
     customId: `character:memory:clearconfirm:${id}`, user: { id: "user-2" },
   });
   await handleMemoryComponent(stranger);
-  assert.match(stranger.edits[0].content, /no longer available/);
+  assert.match(stranger.edits[0].content, /could not find/);
   assert.equal((await chat.facts()).length, 10);
 
   const ask = fakeInteraction({ customId: `character:memory:clear:${id}` });
@@ -297,7 +297,8 @@ test("users can page through, delete, and clear memories", async () => {
   const confirm = fakeInteraction({ customId: ask.edits[0].components[0].components[0].custom_id });
   await handleMemoryComponent(confirm);
   assert.deepEqual(await chat.facts(), []);
-  assert.deepEqual(confirm.edits[0].components, []);
+  assert.match(confirm.edits[0].embeds[0].description, /Nothing yet/);
+  assert.deepEqual(confirm.edits[0].components[0].components.map((b) => b.label), ["Back"]);
 });
 
 test("a full page of the longest memories fits Discord's limits", async () => {
